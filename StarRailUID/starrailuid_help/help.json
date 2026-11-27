@@ -224,6 +224,107 @@
       }
     ]
   },
+  "SRA助手": {
+    "desc": "对接SRA服务端(触发词默认sra,可在配置页修改)",
+    "data": [
+      {
+        "name": "sra扫码登录",
+        "desc": "获取云游戏二维码登录并绑定QQ",
+        "eg": "sra 扫码登录 大号",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "sra用户列表",
+        "desc": "查看已绑定的扫码登录用户",
+        "eg": "sra 用户列表",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "sra切换",
+        "desc": "切换当前使用的绑定账号",
+        "eg": "sra 切换 1",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "sra解绑",
+        "desc": "解绑指定的扫码登录账号",
+        "eg": "sra 解绑 1",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "sra登录",
+        "desc": "登录当前或指定账号(失效主动提醒)",
+        "eg": "sra 登录",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "sra运行",
+        "desc": "执行每日任务并主动推送结果",
+        "eg": "sra 运行",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "sra单任务",
+        "desc": "执行单项任务(清体力/领奖励等)",
+        "eg": "sra 单任务 清体力",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "sra状态",
+        "desc": "查看SRA当前任务状态与占用",
+        "eg": "sra 状态",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "sra停止",
+        "desc": "停止当前任务(主人可强制中断)",
+        "eg": "sra 停止",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "sra截图",
+        "desc": "获取当前游戏窗口画面截图",
+        "eg": "sra 截图",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "sra日志",
+        "desc": "查看SRA服务端最近日志",
+        "eg": "sra 日志 20",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "sra测试",
+        "desc": "测试SRA服务端连通与配置",
+        "eg": "sra 测试",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      }
+    ]
+  },
   "管理员服务": {
     "desc": "一些仅供管理员调用的服务",
     "data": [
