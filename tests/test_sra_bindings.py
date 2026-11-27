@@ -69,3 +69,25 @@ class SRABindingStoreTests(unittest.TestCase):
         accounts, active = self.store.list_accounts("10001")
         self.assertEqual(accounts, [])
         self.assertEqual(active, "")
+
+    def test_auto_daily_requires_valid_cookie_and_preserves_queue_order(self):
+        self.store.bind_account("10001", "大号", "sra_10001_大号", cookie_valid=False)
+        acc, code = self.store.set_auto_daily("10001", "大号", enabled=True)
+        self.assertIsNotNone(acc)
+        self.assertEqual(code, "cookie_invalid")
+        self.assertEqual(self.store.list_auto_daily_queue(), [])
+
+        self.store.set_cookie_valid("10001", "sra_10001_大号", True)
+        self.store.bind_account("20002", "小号", "sra_20002_小号", cookie_valid=True)
+
+        _, code_b = self.store.set_auto_daily("20002", "小号", enabled=True)
+        _, code_a = self.store.set_auto_daily("10001", "大号", enabled=True)
+        self.assertEqual(code_b, "ok")
+        self.assertEqual(code_a, "ok")
+
+        queue = self.store.list_auto_daily_queue()
+        self.assertEqual([(qq, item.alias) for qq, item in queue], [("20002", "小号"), ("10001", "大号")])
+
+        self.store.set_cookie_valid("20002", "sra_20002_小号", False)
+        valid_queue = self.store.list_auto_daily_queue(only_valid_cookie=True)
+        self.assertEqual([(qq, item.alias) for qq, item in valid_queue], [("10001", "大号")])

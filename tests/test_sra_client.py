@@ -156,3 +156,40 @@ class SRAClientTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(self.mod.SRAClientError) as ctx_to:
             await client_to.get_task_status()
         self.assertIn("超时", ctx_to.exception.message)
+
+    async def test_update_task_option_enables_parent_and_omits_credentials(self):
+        saved = {}
+
+        def handler(method, url, _headers, body, _params):
+            if method == "GET" and url.endswith("/api/configs/sra_10001_main"):
+                return _FakeResponse(
+                    200,
+                    {
+                        "success": True,
+                        "message": "success",
+                        "data": {
+                            "name": "sra_10001_main",
+                            "version": 4,
+                            "startGame": {"enabled": True, "username": "enc", "password": "pwd"},
+                            "cosmicStrife": {"enabled": False, "currencyWars.enabled": False},
+                        },
+                    },
+                )
+            if method == "PUT" and url.endswith("/api/configs/sra_10001_main"):
+                saved["payload"] = body
+                return _FakeResponse(200, {"success": True, "message": "updated", "data": None})
+            raise AssertionError(f"Unexpected request: {method} {url}")
+
+        client, _ = self._make_client(handler)
+        await client.update_task_option(
+            "sra_10001_main",
+            "cosmicStrife",
+            "currencyWars.enabled",
+            True,
+            enable_parent=True,
+        )
+        payload = saved["payload"]
+        self.assertTrue(payload["cosmicStrife"]["enabled"])
+        self.assertTrue(payload["cosmicStrife"]["currencyWars.enabled"])
+        self.assertNotIn("username", payload["startGame"])
+        self.assertNotIn("password", payload["startGame"])

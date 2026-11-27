@@ -32,6 +32,9 @@ class BoundAccount:
     config_name: str
     bound_at: str
     last_login_at: str
+    cookie_valid: bool = False
+    auto_daily: bool = False
+    auto_daily_order: int = 0
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> BoundAccount | None:
@@ -41,11 +44,23 @@ class BoundAccount:
             return None
         bound_at = str(raw.get("bound_at") or "")
         last_login_at = str(raw.get("last_login_at") or bound_at)
+        raw_cookie_valid = raw.get("cookie_valid")
+        cookie_valid = (
+            bool(raw_cookie_valid)
+            if isinstance(raw_cookie_valid, bool)
+            else bool(last_login_at)
+        )
+        auto_daily = bool(raw.get("auto_daily", False))
+        raw_order = raw.get("auto_daily_order", 0)
+        auto_daily_order = int(raw_order) if isinstance(raw_order, int) else 0
         return cls(
             alias=alias,
             config_name=config_name,
             bound_at=bound_at,
             last_login_at=last_login_at,
+            cookie_valid=cookie_valid,
+            auto_daily=auto_daily,
+            auto_daily_order=auto_daily_order,
         )
 
 
@@ -58,13 +73,15 @@ class SRABindingStore:
 
     def _read_raw(self) -> dict[str, Any]:
         if not self.path.is_file():
-            return {"users": {}}
+            return {"users": {}, "queue_seq": 0}
         try:
             payload = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            return {"users": {}}
+            return {"users": {}, "queue_seq": 0}
         if not isinstance(payload, dict) or not isinstance(payload.get("users"), dict):
-            return {"users": {}}
+            return {"users": {}, "queue_seq": 0}
+        if not isinstance(payload.get("queue_seq"), int):
+            payload["queue_seq"] = 0
         return payload
 
     def _write_raw(self, payload: dict[str, Any]) -> None:
@@ -93,19 +110,6 @@ class SRABindingStore:
             active_alias = accounts[0].alias if accounts else ""
         return accounts, active_alias
 
-    def list_accounts(self, user_id: str) -> tuple[list[BoundAccount], str]:
-        key = str(user_id)
-        with self._lock:
-            payload = self._read_raw()
-            return self._parse_user_entry(payload["users"].get(key))
-
-    def get_active_account(self, user_id: str) -> BoundAccount | None:
-        accounts, active_alias = self.list_accounts(user_id)
-        for account in accounts:
-            if account.alias == active_alias:
-                return account
-        return accounts[0] if accounts else None
-
     @staticmethod
     def _resolve_in_accounts(
         accounts: list[BoundAccount],
@@ -131,6 +135,19 @@ class SRABindingStore:
             if account.alias.lower() == query_lower or account.config_name.lower() == query_lower:
                 return account
         return None
+
+    def list_accounts(self, user_id: str) -> tuple[list[BoundAccount], str]:
+        key = str(user_id)
+        with self._lock:
+            payload = self._read_raw()
+            return self._parse_user_entry(payload["users"].get(key))
+
+    def get_active_account(self, user_id: str) -> BoundAccount | None:
+        accounts, active_alias = self.list_accounts(user_id)
+        for account in accounts:
+            if account.alias == active_alias:
+                return account
+        return accounts[0] if accounts else None
 
     def resolve_account(
         self,
@@ -167,6 +184,7 @@ class SRABindingStore:
         config_name: str,
         *,
         set_active: bool = True,
+        cookie_valid: bool = True,
     ) -> BoundAccount:
         key = str(user_id)
         now = _now_iso()
@@ -184,6 +202,9 @@ class SRABindingStore:
                         config_name=config_name,
                         bound_at=existing.bound_at or now,
                         last_login_at=now,
+                        cookie_valid=cookie_valid,
+                        auto_daily=existing.auto_daily,
+                        auto_daily_order=existing.auto_daily_order,
                     )
                     accounts[idx] = updated
                     break
@@ -193,6 +214,7 @@ class SRABindingStore:
                     config_name=config_name,
                     bound_at=now,
                     last_login_at=now,
+                    cookie_valid=cookie_valid,
                 )
                 accounts.append(updated)
 
@@ -204,7 +226,13 @@ class SRABindingStore:
             self._write_raw(payload)
             return updated
 
-    def touch_login(self, user_id: str, config_name: str) -> None:
+    def touch_login(
+        self,
+        user_id: str,
+        config_name: str,
+        *,
+        cookie_valid: bool | None = True,
+    ) -> None:
         key = str(user_id)
         now = _now_iso()
         with self._lock:
@@ -214,6 +242,8 @@ class SRABindingStore:
             for acc in accounts:
                 if acc.config_name == config_name:
                     acc.last_login_at = now
+                    if cookie_valid is not None:
+                        acc.cookie_valid = cookie_valid
                     changed = True
                     break
             if changed:
@@ -222,6 +252,71 @@ class SRABindingStore:
                     "accounts": [asdict(acc) for acc in accounts],
                 }
                 self._write_raw(payload)
+
+    def set_cookie_valid(self, user_id: str, config_name: str, valid: bool) -> None:
+        key = str(user_id)
+        with self._lock:
+            payload = self._read_raw()
+            accounts, active_alias = self._parse_user_entry(payload["users"].get(key))
+            changed = False
+            for acc in accounts:
+                if acc.config_name == config_name:
+                    acc.cookie_valid = valid
+                    if valid:
+                        acc.last_login_at = _now_iso()
+                    changed = True
+                    break
+            if changed:
+                payload["users"][key] = {
+                    "active_alias": active_alias,
+                    "accounts": [asdict(acc) for acc in accounts],
+                }
+                self._write_raw(payload)
+
+    def set_auto_daily(
+        self,
+        user_id: str,
+        selector: str | None,
+        *,
+        enabled: bool,
+    ) -> tuple[BoundAccount | None, str]:
+        key = str(user_id)
+        with self._lock:
+            payload = self._read_raw()
+            accounts, active_alias = self._parse_user_entry(payload["users"].get(key))
+            target = self._resolve_in_accounts(accounts, active_alias, selector)
+            if target is None:
+                return None, "not_found"
+            if enabled and not target.cookie_valid:
+                return target, "cookie_invalid"
+
+            target.auto_daily = enabled
+            if enabled:
+                if target.auto_daily_order <= 0:
+                    next_seq = int(payload.get("queue_seq", 0)) + 1
+                    payload["queue_seq"] = next_seq
+                    target.auto_daily_order = next_seq
+            else:
+                target.auto_daily_order = 0
+
+            payload["users"][key] = {
+                "active_alias": active_alias,
+                "accounts": [asdict(acc) for acc in accounts],
+            }
+            self._write_raw(payload)
+            return target, "ok"
+
+    def list_auto_daily_queue(self, *, only_valid_cookie: bool = True) -> list[tuple[str, BoundAccount]]:
+        items: list[tuple[int, str, BoundAccount]] = []
+        for user_id, (accounts, _) in self.all_bindings().items():
+            for acc in accounts:
+                if not acc.auto_daily:
+                    continue
+                if only_valid_cookie and not acc.cookie_valid:
+                    continue
+                items.append((acc.auto_daily_order, user_id, acc))
+        items.sort(key=lambda entry: (entry[0] or 10**9, entry[1], entry[2].alias))
+        return [(user_id, acc) for _, user_id, acc in items]
 
     def switch_account(self, user_id: str, selector: str) -> BoundAccount | None:
         key = str(user_id)

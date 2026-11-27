@@ -54,3 +54,16 @@ def get_sra_qr_poll_interval() -> float:
 
 def get_sra_request_timeout() -> float:
     return _get_positive_float("SRARequestTimeout", 15.0, 3.0)
+
+
+def get_sra_auto_daily_time() -> tuple[int, int]:
+    raw = srconfig.get_config("SRAAutoDailyTime").data
+    if isinstance(raw, list) and len(raw) >= 2:
+        try:
+            hour = int(str(raw[0]).strip())
+            minute = int(str(raw[1]).strip())
+            if 0 <= hour <= 23 and 0 <= minute <= 59:
+                return hour, minute
+        except ValueError:
+            pass
+    return 6, 0

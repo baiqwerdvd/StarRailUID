@@ -79,4 +79,9 @@ CONIFG_DEFAULT: Dict[str, GSC] = {
         "请求SRA服务端HTTP接口的超时秒数",
         "15",
     ),
+    "SRAAutoDailyTime": GsListStrConfig(
+        "SRA自动每日时间设置",
+        "每天按队列自动执行SRA每日任务的时间(时,分), 默认每天06:00",
+        ["6", "0"],
+    ),
 }

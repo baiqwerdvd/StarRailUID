@@ -38,6 +38,9 @@ class _FakeSRAClient:
     async def set_config_relogin(self, config_name, relogin):
         self.relogin_updates.append((config_name, relogin))
 
+    async def ensure_relogin_disabled_if_qr(self, config_name):
+        self.relogin_updates.append((config_name, False))
+
     async def get_cloudgame_qrcode(self):
         return self.qr
 
@@ -106,19 +109,34 @@ class SRASessionAndCommandTests(unittest.IsolatedAsyncioTestCase):
 
         service = Mock()
         service.on_regex.side_effect = lambda *_a, **_kw: lambda fn: fn
+        scheduler_mock = Mock()
+        scheduler_mock.scheduled_job.side_effect = lambda *_a, **_kw: lambda fn: fn
+        subscribe_cls = Mock(update_data_by_data=AsyncMock())
+        gs_subscribe_mock = Mock(
+            get_subscribe=AsyncMock(return_value=[]),
+            add_subscribe=AsyncMock(),
+            delete_subscribe=AsyncMock(),
+        )
         self.trigger_value = "sra"
         self.init_mod = load_module(
             "StarRailUID/starrailuid_sra/__init__.py",
             {
                 "httpx": httpx_stub,
+                "gsuid_core.aps": stub_module("gsuid_core.aps", scheduler=scheduler_mock),
                 "gsuid_core.bot": stub_module("gsuid_core.bot", Bot=object),
                 "gsuid_core.logger": logger_stub,
                 "gsuid_core.models": stub_module("gsuid_core.models", Event=object),
+                "gsuid_core.subscribe": stub_module(
+                    "gsuid_core.subscribe",
+                    Subscribe=subscribe_cls,
+                    gs_subscribe=gs_subscribe_mock,
+                ),
                 "gsuid_core.sv": stub_module("gsuid_core.sv", SV=Mock(return_value=service)),
                 "StarRailUID.starrailuid_config.sr_config": stub_module(
                     "StarRailUID.starrailuid_config.sr_config",
                     get_sra_server_url=lambda: "http://127.0.0.1:5073",
                     get_sra_access_token=lambda: "",
+                    get_sra_auto_daily_time=lambda: (6, 0),
                     get_sra_trigger=lambda: self.trigger_value,
                     get_sra_template_config=lambda: "Default",
                     get_sra_poll_interval=lambda: 0.01,
@@ -168,23 +186,68 @@ class SRASessionAndCommandTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIn("已为账号【大号】发起云游戏扫码登录", reply)
 
-        # Poll 1: still stale QR -> must NOT send stale image
         await asyncio.sleep(0.02)
         self.assertNotIn(stale_png, sent)
 
-        # Poll 2: fresh QR generated -> must send fresh PNG
         fake.qr = self._qr(fresh_png)
         await self._wait_until(lambda: fresh_png in sent)
         self.assertIn(fresh_png, sent)
 
-        # Complete login
         fake.current_status = self.client_mod.SRATaskStatus(status="completed")
         await asyncio.wait_for(self.manager.active_session.poll_task, timeout=1.0)
 
         self.assertIsNone(self.manager.active_session)
         self.assertTrue(any(isinstance(m, str) and "扫码登录成功" in m for m in sent))
-        self.assertEqual(self.store.get_active_account("10001").alias, "大号")
+        active = self.store.get_active_account("10001")
+        self.assertEqual(active.alias, "大号")
+        self.assertTrue(active.cookie_valid)
         self.assertEqual(fake.relogin_updates[-1], ("sra_10001_大号", False))
+
+    async def test_stop_resets_relogin_and_preserves_saved_cookie(self):
+        fake = _FakeSRAClient(self.client_mod)
+        sent = []
+
+        await self.manager.start_qr_login(
+            fake,
+            user_id="10001",
+            user_pm=6,
+            requested_alias="大号",
+            template_config="Default",
+            send=AsyncMock(side_effect=sent.append),
+            cmd_prefix="srsra",
+            qr_poll_interval=0.005,
+        )
+        fake.logs.append("22:00:01 | INFO | 扫码登录成功")
+        fake.logs.append("22:00:05 | INFO | 已保存账号 sra_10001_大号 的登录态")
+        await self._wait_until(lambda: any(isinstance(m, str) and "已扫码确认" in m for m in sent))
+
+        stop_msg = await self.manager.stop_current(fake, user_id="10001", user_pm=6)
+        self.assertIn("登录态 Cookie 已保存", stop_msg)
+        self.assertEqual(fake.relogin_updates[-1], ("sra_10001_大号", False))
+        self.assertTrue(self.store.get_active_account("10001").cookie_valid)
+
+    async def test_post_qr_cookie_saved_auto_retries_login_if_stuck(self):
+        fake = _FakeSRAClient(self.client_mod)
+        sent = []
+
+        await self.manager.start_qr_login(
+            fake,
+            user_id="10001",
+            user_pm=6,
+            requested_alias="大号",
+            template_config="Default",
+            send=AsyncMock(side_effect=sent.append),
+            cmd_prefix="srsra",
+            qr_poll_interval=0.005,
+        )
+        fake.logs.append("22:01:00 | INFO | 已保存账号 sra_10001_大号 的登录态")
+        fake.current_status = self.client_mod.SRATaskStatus(status="failed", error="stuck on login")
+        await self._wait_until(lambda: len(fake.single_calls) == 2)
+
+        self.assertTrue(any(isinstance(m, str) and "正在自动执行一次登录" in m for m in sent))
+        fake.current_status = self.client_mod.SRATaskStatus(status="completed")
+        await asyncio.wait_for(self.manager.active_session.poll_task, timeout=1.0)
+        self.assertTrue(any(isinstance(m, str) and "登录成功" in m for m in sent))
 
     async def test_occupancy_blocks_other_users_and_owner_can_force_interrupt(self):
         fake = _FakeSRAClient(self.client_mod)
@@ -205,7 +268,6 @@ class SRASessionAndCommandTests(unittest.IsolatedAsyncioTestCase):
             qr_poll_interval=0.5,
         )
 
-        # Another normal user cannot start or stop or inspect
         deny_run = await self.manager.start_task(
             fake,
             user_id="20002",
@@ -225,7 +287,6 @@ class SRASessionAndCommandTests(unittest.IsolatedAsyncioTestCase):
         allowed, _, _ = await self.manager.check_readonly_access(fake, "20002", 6)
         self.assertFalse(allowed)
 
-        # Bot owner (pm=0) force interrupts and starts own task
         owner_reply = await self.manager.start_task(
             fake,
             user_id="99999",
@@ -247,7 +308,7 @@ class SRASessionAndCommandTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_option_a_expired_login_warns_and_sends_qr_and_notifies_failure(self):
         fake = _FakeSRAClient(self.client_mod)
-        self.store.bind_account("10001", "大号", "sra_10001_大号")
+        self.store.bind_account("10001", "大号", "sra_10001_大号", cookie_valid=True)
         sent = []
 
         async def send(msg):
@@ -261,10 +322,9 @@ class SRASessionAndCommandTests(unittest.IsolatedAsyncioTestCase):
             template_config="Default",
             send=send,
             cmd_prefix="srsra",
-            qr_poll_interval=0.01,
+            qr_poll_interval=0.005,
         )
 
-        # Simulate expired cookie falling back to QR page
         renewal_png = b"RENEWAL_QR"
         fake.logs.append("15:00:01 | INFO | 打开二维码登录界面...")
         fake.qr = self._qr(renewal_png)
@@ -273,36 +333,116 @@ class SRASessionAndCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any(isinstance(m, str) and "登录态已失效" in m for m in sent))
         self.assertIn(renewal_png, sent)
 
-        # Simulate login timeout failure
         fake.logs.append("15:03:01 | ERROR | 等待扫码登录超时")
         fake.current_status = self.client_mod.SRATaskStatus(status="failed", error="login timeout")
         await asyncio.wait_for(self.manager.active_session.poll_task, timeout=1.0)
         self.assertTrue(
             any(isinstance(m, str) and "账号登录失败" in m and "重新扫码" in m for m in sent)
         )
+        self.assertFalse(self.store.get_active_account("10001").cookie_valid)
 
-    def test_dynamic_trigger_parsing_and_help_json(self):
+    async def test_auto_daily_queue_runs_accounts_in_order(self):
+        fake = _FakeSRAClient(self.client_mod)
+        fake.configs = ["Default", "sra_10001_大号", "sra_20002_小号"]
+        self.store.bind_account("10001", "大号", "sra_10001_大号", cookie_valid=True)
+        self.store.bind_account("20002", "小号", "sra_20002_小号", cookie_valid=True)
+        self.store.set_auto_daily("20002", "小号", enabled=True)
+        self.store.set_auto_daily("10001", "大号", enabled=True)
+
+        notices = {"10001": [], "20002": []}
+
+        async def resolver(uid, _acc):
+            async def _send(msg):
+                notices[uid].append(msg)
+
+            return _send
+
+        async def run_task_fast(config_name=None):
+            fake.run_calls.append(config_name)
+            fake.status_queue = [
+                self.client_mod.SRATaskStatus(status="running", configs=[config_name]),
+                self.client_mod.SRATaskStatus(status="completed", configs=[config_name]),
+            ]
+            fake.current_status = fake.status_queue[0]
+            return True, "Task started"
+
+        fake.run_task = run_task_fast
+        summaries = await self.manager.run_auto_daily_queue(
+            fake,
+            template_config="Default",
+            cmd_prefix="srsra",
+            poll_interval=0.005,
+            qr_poll_interval=0.005,
+            send_resolver=resolver,
+        )
+        self.assertEqual(fake.run_calls, ["sra_20002_小号", "sra_10001_大号"])
+        self.assertEqual(len(summaries), 2)
+        self.assertTrue(any("执行完成" in m for m in notices["20002"]))
+        self.assertTrue(any("执行完成" in m for m in notices["10001"]))
+
+    def test_spaceless_command_parsing_and_help_json(self):
         parse = self.init_mod.parse_sra_command
-        self.assertEqual(parse("sra 扫码登录 大号", "sra"), (True, "qr_login", "大号"))
+        parse_single = self.init_mod.parse_single_task_args
+        parse_opt = self.init_mod.parse_task_option_args
+
+        self.assertEqual(parse("sra扫码登录大号", "sra"), (True, "qr_login", "大号"))
+        self.assertEqual(parse("sra切换1", "sra"), (True, "switch", "1"))
+        self.assertEqual(parse("sra开启自动每日1", "sra"), (True, "auto_daily_on", "1"))
+        self.assertEqual(parse("sra关闭自动每日", "sra"), (True, "auto_daily_off", ""))
+        self.assertEqual(parse("sra自动每日列表", "sra"), (True, "auto_daily_list", ""))
+        self.assertEqual(parse("sra任务配置1", "sra"), (True, "task_config", "1"))
+        self.assertEqual(parse("sra开启清体力", "sra"), (True, "task_config_on", "清体力"))
+        self.assertEqual(parse("sra关闭货币战争大号", "sra"), (True, "task_config_off", "货币战争大号"))
+        self.assertEqual(parse("sra日志20", "sra"), (True, "logs", "20"))
+        self.assertEqual(parse("sra单任务清体力1", "sra"), (True, "single", "清体力1"))
+        self.assertEqual(parse_single("清体力1"), ("TrailblazePowerTask", "1"))
+        self.assertEqual(parse_single("货币战争大号"), ("CosmicStrifeTask", "大号"))
+        self.assertEqual(parse_single("清体力"), ("TrailblazePowerTask", None))
+        spec, sel = parse_opt("货币战争大号")
+        self.assertEqual(spec, ("cosmicStrife", "currencyWars.enabled", "货币战争", True))
+        self.assertEqual(sel, "大号")
+        spec2, sel2 = parse_opt("清体力")
+        self.assertEqual(spec2, ("trailblazePower", "enabled", "清体力", False))
+        self.assertIsNone(sel2)
+        summary = self.init_mod.format_task_config_text(
+            "大号",
+            {
+                "startGame": {"enabled": True, "loginMethod": 1},
+                "trailblazePower": {"enabled": True, "useBuildTarget": True, "tasklist": [{}]},
+                "receiveRewards": {"enabled": True, "rewards.assignments": True},
+                "cosmicStrife": {"enabled": False, "currencyWars.enabled": False},
+                "missionAccomplished": {"enabled": True, "exitGame": True},
+            },
+            "srsra",
+        )
+        self.assertIn("SRA 每日任务配置【大号】", summary)
+        self.assertIn("副本数:1", summary)
         self.assertEqual(parse("SRA状态", "sra"), (True, "status", ""))
-        self.assertEqual(parse("sra", "sra"), (True, "help", ""))
         self.assertEqual(parse("查询希儿", "sra"), (False, "", ""))
         self.assertEqual(parse("sraxyz", "sra"), (False, "", ""))
-        self.assertEqual(parse("助手 运行 1", "助手"), (True, "run", "1"))
+        self.assertEqual(parse("助手运行1", "助手"), (True, "run", "1"))
 
         help_path = ROOT / "StarRailUID/starrailuid_help/help.json"
         help_data = json.loads(help_path.read_text(encoding="utf-8"))
         self.assertIn("SRA助手", help_data)
-        names = [item["name"] for item in help_data["SRA助手"]["data"]]
-        expected_names = (
+        items = help_data["SRA助手"]["data"]
+        names = [item["name"] for item in items]
+        for expected in (
             "sra扫码登录",
             "sra用户列表",
             "sra切换",
             "sra登录",
             "sra运行",
+            "sra任务配置",
+            "sra开启任务",
+            "sra关闭任务",
+            "sra开启自动每日",
+            "sra关闭自动每日",
+            "sra自动每日列表",
             "sra停止",
             "sra截图",
             "sra日志",
-        )
-        for expected in expected_names:
+        ):
             self.assertIn(expected, names)
+        for item in items:
+            self.assertNotIn(" ", item["eg"])

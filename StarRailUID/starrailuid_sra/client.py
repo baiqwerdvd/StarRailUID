@@ -303,6 +303,47 @@ class SRAClient:
         payload["startGame"] = start_game
         await self.update_config(config_name, payload)
 
+    async def ensure_relogin_disabled_if_qr(self, config_name: str) -> None:
+        payload = await self.get_config(config_name)
+        start_game = payload.get("startGame")
+        if not isinstance(start_game, dict):
+            return
+        if start_game.get("loginMethod") == 1 and start_game.get("relogin") is not False:
+            start_game["relogin"] = False
+            start_game["autologin"] = True
+            payload["name"] = config_name
+            payload["startGame"] = start_game
+            await self.update_config(config_name, payload)
+
+    async def update_task_option(
+        self,
+        config_name: str,
+        section: str,
+        key: str,
+        value: bool,
+        *,
+        enable_parent: bool = False,
+    ) -> dict[str, Any]:
+        payload = await self.get_config(config_name)
+        start_game = payload.get("startGame")
+        if isinstance(start_game, dict):
+            # Omit credentials so SRA preserves existing on-disk encrypted values
+            start_game.pop("username", None)
+            start_game.pop("password", None)
+
+        section_data = payload.get(section)
+        if not isinstance(section_data, dict):
+            section_data = {}
+        section_data[key] = bool(value)
+        if value and enable_parent and key != "enabled":
+            section_data["enabled"] = True
+
+        payload["name"] = config_name
+        payload.setdefault("version", _DEFAULT_TASKS_CONFIG_VERSION)
+        payload[section] = section_data
+        await self.update_config(config_name, payload)
+        return payload
+
     async def run_task(self, config_name: str | None = None) -> tuple[bool, str]:
         body: dict[str, Any] = {}
         if config_name and config_name.strip():
