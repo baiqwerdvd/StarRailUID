@@ -44,4 +44,44 @@ CONIFG_DEFAULT: Dict[str, GSC] = {
         "auto: 优先米游社失败回退mihomo; mihomo: 始终使用mihomo",
         "auto",
     ),
+    "SRAServerUrl": GsStrConfig(
+        "SRA服务端地址",
+        "StarRailAssistant服务端HTTP地址, 例如 http://127.0.0.1:5073",
+        "",
+    ),
+    "SRAAccessToken": GsStrConfig(
+        "SRA访问令牌",
+        "可选, SRA服务端X-Access-Token鉴权令牌",
+        "",
+    ),
+    "SRATrigger": GsStrConfig(
+        "SRA指令触发词",
+        "SRA助手指令触发词(配合插件前缀使用, 默认 srsra)",
+        "sra",
+    ),
+    "SRATemplateConfig": GsStrConfig(
+        "SRA模板配置名",
+        "为扫码用户自动创建配置时复制的SRA模板配置名",
+        "Default",
+    ),
+    "SRAPollInterval": GsStrConfig(
+        "SRA任务轮询间隔(秒)",
+        "后台轮询每日任务状态并主动推送结果的间隔秒数",
+        "10",
+    ),
+    "SRAQrPollInterval": GsStrConfig(
+        "SRA扫码轮询间隔(秒)",
+        "扫码登录期间轮询二维码与登录状态的间隔秒数",
+        "3",
+    ),
+    "SRARequestTimeout": GsStrConfig(
+        "SRA请求超时(秒)",
+        "请求SRA服务端HTTP接口的超时秒数",
+        "15",
+    ),
+    "SRAAutoDailyTime": GsListStrConfig(
+        "SRA自动每日时间设置",
+        "每天按队列自动执行SRA每日任务的时间(时,分), 默认每天06:00",
+        ["6", "0"],
+    ),
 }
