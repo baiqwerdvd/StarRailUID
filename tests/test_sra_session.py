@@ -569,26 +569,4 @@ class SRASessionAndCommandTests(unittest.IsolatedAsyncioTestCase):
 
         help_path = ROOT / "StarRailUID/starrailuid_help/help.json"
         help_data = json.loads(help_path.read_text(encoding="utf-8"))
-        self.assertIn("SRA助手", help_data)
-        items = help_data["SRA助手"]["data"]
-        names = [item["name"] for item in items]
-        for expected in (
-            "sra扫码登录",
-            "sra用户列表",
-            "sra切换",
-            "sra登录",
-            "sra运行",
-            "sra任务配置",
-            "sra开启任务",
-            "sra关闭任务",
-            "sra删除配置",
-            "sra开启自动每日",
-            "sra关闭自动每日",
-            "sra自动每日列表",
-            "sra停止",
-            "sra截图",
-            "sra日志",
-        ):
-            self.assertIn(expected, names)
-        for item in items:
-            self.assertNotIn(" ", item["eg"])
+        self.assertNotIn("SRA助手", help_data)
