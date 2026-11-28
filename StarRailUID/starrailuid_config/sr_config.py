@@ -1,3 +1,5 @@
+import math
+
 from gsuid_core.utils.plugins_config.gs_config import StringConfig
 
 from ..utils.resource.RESOURCE_PATH import CONFIG_PATH
@@ -22,6 +24,8 @@ def _get_positive_float(key: str, default: float, minimum: float) -> float:
     try:
         value = float(raw)
     except ValueError:
+        return default
+    if not math.isfinite(value):
         return default
     return max(minimum, value)
 
@@ -54,6 +58,10 @@ def get_sra_qr_poll_interval() -> float:
 
 def get_sra_request_timeout() -> float:
     return _get_positive_float("SRARequestTimeout", 15.0, 3.0)
+
+
+def get_sra_task_timeout_seconds() -> float:
+    return _get_positive_float("SRATaskTimeoutMinutes", 30.0, 1.0) * 60.0
 
 
 def get_sra_auto_daily_time() -> tuple[int, int]:

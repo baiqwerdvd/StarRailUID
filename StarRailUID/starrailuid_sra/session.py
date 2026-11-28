@@ -45,7 +45,7 @@ _STATUS_LABELS = {
 }
 _START_GRACE_SECONDS = 8.0
 _MAX_QR_DURATION_SECONDS = 300.0
-_MAX_TASK_DURATION_SECONDS = 7200.0
+_MAX_TASK_DURATION_SECONDS = 1800.0
 _MAX_CONSECUTIVE_POLL_ERRORS = 5
 
 
@@ -129,6 +129,7 @@ class ActiveSession:
     stop_reason: str = ""
     poll_interval: float = 10.0
     qr_poll_interval: float = 3.0
+    max_duration: float | None = None
     poll_task: asyncio.Task[None] | None = None
 
     @property
@@ -178,6 +179,16 @@ class SRASessionManager:
         except SRAClientError as exc:
             logger.warning(f"[SRA] 恢复 relogin=False 失败({session.config_name}): {exc}")
 
+    async def _exit_game_safely(self, client: SRAClient, *, context: str) -> bool:
+        try:
+            ok, msg = await client.exit_game()
+            if not ok:
+                logger.warning(f"[SRA] {context}退出游戏返回失败: {msg}")
+            return ok
+        except SRAClientError as exc:
+            logger.warning(f"[SRA] {context}退出游戏失败: {exc.message}")
+            return False
+
     async def _cleanup_stale_session_locked(
         self,
         client: SRAClient,
@@ -187,6 +198,8 @@ class SRASessionManager:
             return
         if self._active.poll_task is not None and self._active.poll_task.done():
             self._active = None
+            return
+        if self._active.terminal_handled:
             return
         if status is None:
             return
@@ -273,6 +286,7 @@ class SRASessionManager:
         previous = self._active
         if previous is not None:
             previous.stop_reason = reason
+            previous.terminal_handled = True
             self._active = None
             if previous.poll_task is not None and not previous.poll_task.done():
                 previous.poll_task.cancel()
@@ -295,6 +309,8 @@ class SRASessionManager:
             if not status.is_running:
                 break
             await asyncio.sleep(0.5)
+
+        await self._exit_game_safely(client, context="停止任务")
 
         if previous is not None and notify_text:
             await self._safe_send(previous.send, notify_text)
@@ -512,6 +528,7 @@ class SRASessionManager:
         poll_interval: float,
         qr_poll_interval: float,
         single_task_name: str | None = None,
+        task_timeout: float | None = None,
     ) -> str:
         account, config_name, display_alias, err = await self._resolve_target_config(
             client,
@@ -587,6 +604,7 @@ class SRASessionManager:
                 baseline_session_id=status.session_id,
                 poll_interval=poll_interval,
                 qr_poll_interval=qr_poll_interval,
+                max_duration=task_timeout,
             )
             session.poll_task = asyncio.create_task(
                 self._poll_session(
@@ -597,9 +615,10 @@ class SRASessionManager:
                 )
             )
             self._active = session
+            timeout_limit = task_timeout if task_timeout is not None else self._max_task_duration
             return (
                 f"{interrupted_note}🚀 已启动 SRA {desc}（账号/配置：{display_alias}）。\n"
-                "执行完成或登录失效时将主动通知你。"
+                f"执行完成或登录失效时将主动通知你（单次上限 {format_duration(timeout_limit)}，超时自动结束并退出游戏）。"
             )
 
     async def run_auto_daily_queue(
@@ -611,6 +630,7 @@ class SRASessionManager:
         poll_interval: float,
         qr_poll_interval: float,
         send_resolver: QueueSendResolver,
+        task_timeout: float | None = None,
     ) -> list[str]:
         if self._auto_daily_running:
             return ["ℹ️ 自动每日队列已在执行中，跳过重复触发。"]
@@ -689,6 +709,9 @@ class SRASessionManager:
                         baseline_logs=baseline_logs,
                         baseline_session_id=status.session_id,
                         is_auto_daily=True,
+                        poll_interval=poll_interval,
+                        qr_poll_interval=qr_poll_interval,
+                        max_duration=task_timeout,
                     )
                     await self._safe_send(
                         send,
@@ -810,9 +833,13 @@ class SRASessionManager:
         qr_poll_interval: float,
     ) -> None:
         max_duration = (
-            self._max_qr_duration
-            if session.session_type in {"qr_login", "login"}
-            else self._max_task_duration
+            session.max_duration
+            if session.max_duration is not None
+            else (
+                self._max_qr_duration
+                if session.session_type in {"qr_login", "login"}
+                else self._max_task_duration
+            )
         )
         consecutive_errors = 0
         last_unit = ""
@@ -827,11 +854,7 @@ class SRASessionManager:
                 await asyncio.sleep(interval)
 
                 if time.monotonic() - session.started_at > max_duration:
-                    await self._reset_relogin_safely(client, session)
-                    await self._safe_send(
-                        session.send,
-                        f"⏰ SRA {session.label}（{session.alias}）监控已超时，请发送 {session.cmd_prefix}状态 确认服务端情况。",
-                    )
+                    await self._handle_timeout(session, client, max_duration)
                     return
 
                 try:
@@ -882,6 +905,43 @@ class SRASessionManager:
             await self._reset_relogin_safely(client, session)
             if self._active is session:
                 self._active = None
+
+    async def _handle_timeout(
+        self,
+        session: ActiveSession,
+        client: SRAClient,
+        max_duration: float,
+    ) -> None:
+        session.stop_reason = "timeout"
+        session.terminal_handled = True
+        logger.warning(
+            f"[SRA] 会话超时({max_duration:.0f}s)，自动停止任务并退出游戏: "
+            f"type={session.session_type}, alias={session.alias}"
+        )
+        await self._sync_cookie_state_from_logs(session, client)
+        await self._reset_relogin_safely(client, session)
+
+        with suppress(SRAClientError):
+            await client.stop_task()
+        deadline = time.monotonic() + 6.0
+        while time.monotonic() < deadline:
+            try:
+                status = await client.get_task_status()
+            except SRAClientError:
+                break
+            if not status.is_running:
+                break
+            await asyncio.sleep(0.5)
+
+        exited_game = await self._exit_game_safely(client, context="超时")
+
+        prefix_tag = "[自动每日] " if session.is_auto_daily else ""
+        exit_note = "并已退出游戏" if exited_game else "（退出游戏指令已尝试）"
+        await self._safe_send(
+            session.send,
+            f"⏰ {prefix_tag}SRA {session.label}（{session.alias}）已超过最长运行时间"
+            f"（{format_duration(max_duration)}），已自动停止任务{exit_note}并释放占用。",
+        )
 
     async def _sync_cookie_state_from_logs(
         self,
@@ -1002,6 +1062,8 @@ class SRASessionManager:
                 session.send,
                 f"⚠️ SRA {session.label}（{session.alias}）已在服务端停止（耗时 {elapsed_text}）。",
             )
+            if session.session_type == "task":
+                await self._exit_game_safely(client, context="每日任务停止")
             return False
 
         if status.status == "failed":
@@ -1052,6 +1114,8 @@ class SRASessionManager:
             if recent_logs:
                 lines.append("📋 最近日志：\n" + "\n".join(recent_logs[-5:]))
             await self._safe_send(session.send, "\n".join(lines))
+            if session.session_type in {"task", "qr_login", "login"}:
+                await self._exit_game_safely(client, context=f"{session.label}失败")
             return False
 
         # Completed (or idle after running)
@@ -1090,6 +1154,8 @@ class SRASessionManager:
             session.send,
             f"✅ {prefix_tag}SRA {desc}执行完成！\n📌 账号/配置：{session.alias}\n⏱️ 耗时：{elapsed_text}",
         )
+        if session.session_type == "task":
+            await self._exit_game_safely(client, context="每日任务完成")
         return False
 
     async def _fetch_recent_log_tail(
