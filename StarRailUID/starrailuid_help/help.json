@@ -301,8 +301,16 @@
       },
       {
         "name": "sra关闭任务",
-        "desc": "关闭指定日常任务项",
+        "desc": "关闭指定日常任务项(完成后退出不可改)",
         "eg": "sra关闭货币战争",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "sra删除配置",
+        "desc": "删除对应账号在SRA服务端的每日配置",
+        "eg": "sra删除配置大号",
         "need_ck": false,
         "need_sk": false,
         "need_admin": false

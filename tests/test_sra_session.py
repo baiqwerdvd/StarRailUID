@@ -380,6 +380,89 @@ class SRASessionAndCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any("执行完成" in m for m in notices["20002"]))
         self.assertTrue(any("执行完成" in m for m in notices["10001"]))
 
+    async def test_status_check_after_completion_flushes_notification_once(self):
+        fake = _FakeSRAClient(self.client_mod)
+        self.store.bind_account("10001", "大号", "sra_10001_大号", cookie_valid=True)
+        sent = []
+
+        await self.manager.start_task(
+            fake,
+            user_id="10001",
+            user_pm=6,
+            selector=None,
+            template_config="Default",
+            send=AsyncMock(side_effect=sent.append),
+            cmd_prefix="srsra",
+            poll_interval=60.0,
+            qr_poll_interval=60.0,
+        )
+
+        # Task finishes before the 60s poll wakes up, and someone checks status
+        fake.current_status = self.client_mod.SRATaskStatus(status="completed", session_id="new-sess")
+        allowed, _, status = await self.manager.check_readonly_access(fake, "10001", 6)
+        self.assertTrue(allowed)
+        self.assertEqual(status.status, "completed")
+        self.assertIsNone(self.manager.active_session)
+        done_msgs = [m for m in sent if isinstance(m, str) and "执行完成" in m]
+        self.assertEqual(len(done_msgs), 1)
+
+    async def test_unbind_deletes_server_config_and_legacy_delete_config_works(self):
+        fake = _FakeSRAClient(self.client_mod)
+        fake.configs = ["Default", "sra_10001_大号", "sra_10001_旧号", "sra_20002_他号"]
+        deleted_configs = []
+
+        async def fake_delete(name):
+            if name in fake.configs:
+                fake.configs.remove(name)
+                deleted_configs.append(name)
+                return True
+            return False
+
+        fake.delete_config = fake_delete
+        self.init_mod._BINDING_STORE.bind_account("10001", "大号", "sra_10001_大号")  # noqa: SLF001
+        self.init_mod._build_client = lambda: fake  # noqa: SLF001
+
+        bot = Mock(send=AsyncMock())
+        ev_user = Mock(
+            user_id="10001",
+            user_pm=6,
+            bot_id="b",
+            group_id="g",
+            bot_self_id="s",
+            user_type="group",
+        )
+
+        # Unbind syncs server config deletion
+        await self.init_mod.handle_sra_command(bot, ev_user, "unbind", "大号")
+        self.assertIn("sra_10001_大号", deleted_configs)
+        self.assertIn("同步删除 SRA 服务端配置", bot.send.call_args.args[0])
+
+        # Legacy user (unbound locally) deletes own leftover config by alias
+        await self.init_mod.handle_sra_command(bot, ev_user, "delete_config", "旧号")
+        self.assertIn("sra_10001_旧号", deleted_configs)
+        self.assertIn("已删除 SRA 服务端每日任务配置", bot.send.call_args.args[0])
+
+        # Normal user cannot delete another user's config or Default
+        await self.init_mod.handle_sra_command(bot, ev_user, "delete_config", "sra_20002_他号")
+        self.assertNotIn("sra_20002_他号", deleted_configs)
+        self.assertIn("不可删除他人或公共配置", bot.send.call_args.args[0])
+
+        # Locked option cannot be toggled via command
+        await self.init_mod.handle_sra_command(bot, ev_user, "task_config_off", "完成后退出")
+        self.assertIn("不可更改", bot.send.call_args.args[0])
+
+        # Bot owner can delete arbitrary server config
+        ev_owner = Mock(
+            user_id="99999",
+            user_pm=0,
+            bot_id="b",
+            group_id="g",
+            bot_self_id="s",
+            user_type="group",
+        )
+        await self.init_mod.handle_sra_command(bot, ev_owner, "delete_config", "sra_20002_他号")
+        self.assertIn("sra_20002_他号", deleted_configs)
+
     def test_spaceless_command_parsing_and_help_json(self):
         parse = self.init_mod.parse_sra_command
         parse_single = self.init_mod.parse_single_task_args
@@ -391,6 +474,7 @@ class SRASessionAndCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(parse("sra关闭自动每日", "sra"), (True, "auto_daily_off", ""))
         self.assertEqual(parse("sra自动每日列表", "sra"), (True, "auto_daily_list", ""))
         self.assertEqual(parse("sra任务配置1", "sra"), (True, "task_config", "1"))
+        self.assertEqual(parse("sra删除配置大号", "sra"), (True, "delete_config", "大号"))
         self.assertEqual(parse("sra开启清体力", "sra"), (True, "task_config_on", "清体力"))
         self.assertEqual(parse("sra关闭货币战争大号", "sra"), (True, "task_config_off", "货币战争大号"))
         self.assertEqual(parse("sra日志20", "sra"), (True, "logs", "20"))
@@ -436,6 +520,7 @@ class SRASessionAndCommandTests(unittest.IsolatedAsyncioTestCase):
             "sra任务配置",
             "sra开启任务",
             "sra关闭任务",
+            "sra删除配置",
             "sra开启自动每日",
             "sra关闭自动每日",
             "sra自动每日列表",

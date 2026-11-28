@@ -22,8 +22,8 @@ from ..starrailuid_config.sr_config import (
 )
 from ..utils.error_reply import prefix as P
 from ..utils.resource.RESOURCE_PATH import MAIN_PATH
-from .bindings import BoundAccount, SRABindingStore
-from .client import SRAClient, SRAClientError
+from .bindings import BoundAccount, SRABindingStore, build_config_name, sanitize_token
+from .client import LOCKED_TASK_OPTIONS, SRAClient, SRAClientError
 from .session import SRASessionManager, SendFunc, format_status_text, is_bot_owner
 
 sv_sra = SV("星铁SRA助手", priority=5)
@@ -80,6 +80,7 @@ TASK_OPTION_SPECS: dict[str, TaskOptionSpec] = {
     "大月卡": ("receiveRewards", "rewards.namelessHonor", "无名勋礼", True),
     "巡星之礼": ("receiveRewards", "rewards.giftOfOdyssey", "巡星之礼", True),
     "漫游签证": ("receiveRewards", "rewards.trailblazeProfile", "漫游签证", True),
+    "签证": ("receiveRewards", "rewards.trailblazeProfile", "漫游签证", True),
     "兑换码": ("receiveRewards", "rewards.redeemCode", "兑换码兑换", True),
     "旷宇纷争": ("cosmicStrife", "enabled", "旷宇纷争", False),
     "货币战争": ("cosmicStrife", "currencyWars.enabled", "货币战争", True),
@@ -123,6 +124,10 @@ _SUBCOMMAND_ALIASES: dict[str, str] = {
     "任务配置": "task_config",
     "每日配置": "task_config",
     "任务开关": "task_config",
+    "删除每日配置": "delete_config",
+    "删除任务配置": "delete_config",
+    "删除配置": "delete_config",
+    "delconfig": "delete_config",
     "开启": "task_config_on",
     "关闭": "task_config_off",
     "登录": "login",
@@ -283,11 +288,15 @@ def format_task_config_text(display_name: str, config: dict[str, Any], cmd: str)
         ),
         (
             f"5. {_flag('missionAccomplished', 'enabled')} 任务完成后"
-            f"（退出游戏{_flag('missionAccomplished', 'exitGame')}）"
+            f"（退出游戏{_flag('missionAccomplished', 'exitGame')} [默认锁定]）"
         ),
-        f"💡 修改开关示例：{cmd}开启清体力 / {cmd}关闭货币战争 / {cmd}开启完成后退出",
+        f"💡 修改开关示例：{cmd}开启清体力 / {cmd}关闭货币战争 / {cmd}开启兑换码",
     ]
     return "\n".join(lines)
+
+
+def _user_config_prefix(user_id: str) -> str:
+    return f"sra_{sanitize_token(str(user_id), 'qq')}_"
 
 
 def _auto_daily_sub_name(config_name: str) -> str:
@@ -306,6 +315,44 @@ def _cmd_prefix() -> str:
     return f"{P}{get_sra_trigger()}"
 
 
+def _make_session_sender(bot: Bot, ev: Event) -> SendFunc:
+    """Build a resilient background sender: try bot.send first, fallback to active WS bot."""
+    bot_id = getattr(ev, "bot_id", None)
+    bot_self_id = getattr(ev, "bot_self_id", None)
+    ws_bot_id = getattr(ev, "WS_BOT_ID", None)
+    user_type = getattr(ev, "user_type", "group")
+    target_id = getattr(ev, "group_id", None) if user_type == "group" else getattr(ev, "user_id", None)
+
+    async def _send(payload: Any) -> Any:
+        try:
+            return await bot.send(payload)
+        except Exception as primary_exc:
+            logger.warning(f"[SRA] bot.send 发送失败，尝试回退 active_bot 推送: {primary_exc}")
+            try:
+                from gsuid_core.gss import gss  # noqa: PLC0415
+
+                active = None
+                for key in (ws_bot_id, bot_id, bot_self_id):
+                    if key and key in gss.active_bot:
+                        active = gss.active_bot[key]
+                        break
+                if active is None and len(gss.active_bot) == 1:
+                    active = next(iter(gss.active_bot.values()))
+                if active is not None and target_id:
+                    return await active.target_send(
+                        payload,
+                        user_type,
+                        target_id,
+                        bot_id,
+                        bot_self_id,
+                    )
+            except Exception as fallback_exc:
+                logger.warning(f"[SRA] active_bot 回退推送失败: {fallback_exc}")
+            raise primary_exc
+
+    return _send
+
+
 def _format_help(cmd: str) -> str:
     hour, minute = get_sra_auto_daily_time()
     return "\n".join(
@@ -314,12 +361,13 @@ def _format_help(cmd: str) -> str:
             f"• {cmd}扫码登录[别名]：获取云游戏二维码，扫码保存 Cookie 并绑定当前 QQ",
             f"• {cmd}用户列表[全部]：查看已绑定账号及 Cookie/自动每日状态（主人可查全部）",
             f"• {cmd}切换<序号/别名>：切换当前 QQ 使用的绑定账号（例：{cmd}切换1）",
-            f"• {cmd}解绑<序号/别名>：解除当前 QQ 与指定账号的绑定（例：{cmd}解绑1）",
+            f"• {cmd}解绑<序号/别名>：解除绑定并同步删除 SRA 服务端对应配置（例：{cmd}解绑1）",
+            f"• {cmd}删除配置[配置名/别名]：删除对应账号在 SRA 服务端的每日配置（存量用户可用）",
             f"• {cmd}登录[序号/别名]：复用 Cookie 登录账号（失效主动提醒并重发二维码）",
             f"• {cmd}运行[序号/别名]：执行每日任务，完成后主动推送结果",
             f"• {cmd}单任务<任务名>[序号/别名]：执行单项任务（例：{cmd}单任务清体力）",
             f"• {cmd}任务配置[序号/别名]：查看当前账号每日运行的任务开关",
-            f"• {cmd}开启<任务项>[序号/别名] / {cmd}关闭<任务项>[序号/别名]：开关清体力/领奖励/货币战争/差分宇宙/派遣/邮件/完成后退出等",
+            f"• {cmd}开启<任务项>[序号/别名] / {cmd}关闭<任务项>[序号/别名]：开关清体力/领奖励/货币战争/差分宇宙等（完成后退出默认锁定不可改）",
             f"• {cmd}开启自动每日[序号/别名]：开启每天 {hour:02d}:{minute:02d} 按队列自动每日（需有可用 Cookie）",
             f"• {cmd}关闭自动每日[序号/别名]：关闭自动每日 / {cmd}自动每日列表 查看队列",
             f"• {cmd}状态 / {cmd}停止：查看状态或停止任务（主人可强制中断他人任务）",
@@ -542,7 +590,23 @@ async def handle_sra_command(bot: Bot, ev: Event, action: str, rest: str) -> Non
             await bot.send(f"❌ 未找到已绑定账号「{rest}」，请先发送 {cmd}用户列表 查看。")
             return
         await _remove_auto_daily_subscribe(ev, removed)
-        await bot.send(f"✅ 已解绑账号【{removed.alias}】。")
+        try:
+            client = _build_client()
+            deleted = await client.delete_config(removed.config_name)
+        except SRAClientError as exc:
+            await bot.send(
+                f"✅ 已解绑账号【{removed.alias}】，⚠️ 但同步删除 SRA 服务端配置失败（{exc.message}）。\n"
+                f"稍后可发送 {cmd}删除配置{removed.config_name} 手动清理。"
+            )
+            return
+        if deleted:
+            await bot.send(
+                f"✅ 已解绑账号【{removed.alias}】并同步删除 SRA 服务端配置（{removed.config_name}）。"
+            )
+        else:
+            await bot.send(
+                f"✅ 已解绑账号【{removed.alias}】（SRA 服务端无对应配置或已删除）。"
+            )
         return
 
     if action == "auto_daily_off":
@@ -646,6 +710,74 @@ async def handle_sra_command(bot: Bot, ev: Event, action: str, rest: str) -> Non
             await bot.send(format_task_config_text(display_name, cfg, cmd))
             return
 
+        if action == "delete_config":
+            server_configs = await client.list_configs()
+            user_prefix = _user_config_prefix(user_id)
+            owner = is_bot_owner(user_pm)
+            if not rest:
+                accounts, _ = _BINDING_STORE.list_accounts(user_id)
+                bound_set = {acc.config_name for acc in accounts}
+                own_configs = [
+                    name
+                    for name in server_configs
+                    if name in bound_set or name.startswith(user_prefix)
+                ]
+                if not own_configs:
+                    await bot.send("📭 SRA 服务端中未找到属于你的每日任务配置。")
+                    return
+                lines = ["📁 SRA 服务端中属于你的每日任务配置："]
+                for name in own_configs:
+                    tag = "已绑定" if name in bound_set else "存量未绑定"
+                    lines.append(f"• {name}（{tag}）")
+                lines.append(f"💡 发送 {cmd}删除配置<配置名或别名> 可删除对应配置。")
+                await bot.send("\n".join(lines))
+                return
+
+            query = rest.strip()
+            target_account = _BINDING_STORE.resolve_account(user_id, query)
+            target_config: str | None = None
+            if target_account is not None:
+                target_config = target_account.config_name
+            else:
+                candidate = build_config_name(user_id, query)
+                if query in server_configs and (owner or query.startswith(user_prefix)):
+                    target_config = query
+                elif candidate in server_configs:
+                    target_config = candidate
+                elif not owner and query in server_configs:
+                    await bot.send("❌ 仅允许删除属于自己账号的配置，不可删除他人或公共配置。")
+                    return
+
+            if target_config is None:
+                await bot.send(
+                    f"❌ 未在 SRA 服务端找到可删除的配置「{query}」。\n"
+                    f"发送 {cmd}删除配置 可查看属于你的全部服务端配置名。"
+                )
+                return
+
+            deleted = await client.delete_config(target_config)
+            if not deleted:
+                await bot.send(f"ℹ️ SRA 服务端未找到配置（{target_config}），可能已被删除。")
+                return
+
+            if target_account is not None:
+                _BINDING_STORE.set_cookie_valid(user_id, target_config, False)
+                _BINDING_STORE.set_auto_daily(user_id, target_account.alias, enabled=False)
+                await _remove_auto_daily_subscribe(ev, target_account)
+                await bot.send(
+                    f"✅ 已删除账号【{target_account.alias}】在 SRA 服务端的每日任务配置（{target_config}）。\n"
+                    f"如需同时移除本地账号绑定请发送 {cmd}解绑{target_account.alias}，或重新 {cmd}扫码登录{target_account.alias}。"
+                )
+                return
+
+            found_owner = _BINDING_STORE.find_owner_by_config(target_config)
+            if found_owner is not None:
+                owner_qq, owner_acc = found_owner
+                _BINDING_STORE.set_cookie_valid(owner_qq, target_config, False)
+                _BINDING_STORE.set_auto_daily(owner_qq, owner_acc.alias, enabled=False)
+            await bot.send(f"✅ 已删除 SRA 服务端每日任务配置（{target_config}）。")
+            return
+
         if action in {"task_config_on", "task_config_off"}:
             enabled = action == "task_config_on"
             verb = "开启" if enabled else "关闭"
@@ -653,10 +785,14 @@ async def handle_sra_command(bot: Bot, ev: Event, action: str, rest: str) -> Non
             if spec is None:
                 await bot.send(
                     f"❌ 未识别的任务项「{rest or '空'}」。\n"
-                    f"支持：{cmd}{verb}清体力 / 培养目标 / 支援 / 多倍活动 / 补体力 / 领奖励 / 派遣 / "
-                    "每日实训 / 邮件 / 无名勋礼 / 巡星之礼 / 漫游签证 / 兑换码 / 旷宇纷争 / 货币战争 / "
-                    "差分宇宙 / 完成后退出"
+                    f"支持：{cmd}{verb}清体力 / 培养目标 / 支援 / 材料优先 / 多倍活动 / 补体力 / "
+                    "领奖励 / 派遣 / 每日实训 / 邮件 / 无名勋礼 / 巡星之礼 / 签证 / 兑换码 / "
+                    "旷宇纷争 / 货币战争 / 差分宇宙 / 周积分跳过"
                 )
+                return
+            section, field_key, label, enable_parent = spec
+            if (section, field_key) in LOCKED_TASK_OPTIONS:
+                await bot.send("🔒 【完成后退出游戏】为默认强制开启项，不可更改。")
                 return
             account, config_name, display_name, err = await _resolve_config_for_edit(
                 client,
@@ -674,7 +810,6 @@ async def handle_sra_command(bot: Bot, ev: Event, action: str, rest: str) -> Non
                     template_name=get_sra_template_config(),
                     relogin=False,
                 )
-            section, field_key, label, enable_parent = spec
             await client.update_task_option(
                 config_name,
                 section,
@@ -781,7 +916,7 @@ async def handle_sra_command(bot: Bot, ev: Event, action: str, rest: str) -> Non
                 user_pm=user_pm,
                 requested_alias=rest or None,
                 template_config=get_sra_template_config(),
-                send=bot.send,
+                send=_make_session_sender(bot, ev),
                 cmd_prefix=cmd,
                 qr_poll_interval=get_sra_qr_poll_interval(),
             )
@@ -795,7 +930,7 @@ async def handle_sra_command(bot: Bot, ev: Event, action: str, rest: str) -> Non
                 user_pm=user_pm,
                 selector=rest or None,
                 template_config=get_sra_template_config(),
-                send=bot.send,
+                send=_make_session_sender(bot, ev),
                 cmd_prefix=cmd,
                 qr_poll_interval=get_sra_qr_poll_interval(),
             )
@@ -809,7 +944,7 @@ async def handle_sra_command(bot: Bot, ev: Event, action: str, rest: str) -> Non
                 user_pm=user_pm,
                 selector=rest or None,
                 template_config=get_sra_template_config(),
-                send=bot.send,
+                send=_make_session_sender(bot, ev),
                 cmd_prefix=cmd,
                 poll_interval=get_sra_poll_interval(),
                 qr_poll_interval=get_sra_qr_poll_interval(),
@@ -831,7 +966,7 @@ async def handle_sra_command(bot: Bot, ev: Event, action: str, rest: str) -> Non
                 user_pm=user_pm,
                 selector=selector,
                 template_config=get_sra_template_config(),
-                send=bot.send,
+                send=_make_session_sender(bot, ev),
                 cmd_prefix=cmd,
                 poll_interval=get_sra_poll_interval(),
                 qr_poll_interval=get_sra_qr_poll_interval(),

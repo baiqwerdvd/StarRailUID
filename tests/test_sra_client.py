@@ -131,7 +131,17 @@ class SRAClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(payload["startGame"]["relogin"])
         self.assertEqual(payload["startGame"]["username"], "")
         self.assertEqual(payload["startGame"]["password"], "")
+        # New configs get default daily tasks + locked mission exit
+        self.assertTrue(payload["trailblazePower"]["enabled"])
+        self.assertTrue(payload["trailblazePower"]["useBuildTarget"])
+        self.assertTrue(payload["trailblazePower"]["activity.enabled"])
         self.assertTrue(payload["receiveRewards"]["enabled"])
+        self.assertTrue(payload["receiveRewards"]["rewards.assignments"])
+        self.assertTrue(payload["receiveRewards"]["rewards.dailyTraining"])
+        self.assertTrue(payload["receiveRewards"]["rewards.mail"])
+        self.assertTrue(payload["receiveRewards"]["rewards.trailblazeProfile"])
+        self.assertTrue(payload["missionAccomplished"]["enabled"])
+        self.assertTrue(payload["missionAccomplished"]["exitGame"])
 
     async def test_error_mapping_for_401_409_and_timeout(self):
         client_401, _ = self._make_client(
@@ -191,5 +201,12 @@ class SRAClientTests(unittest.IsolatedAsyncioTestCase):
         payload = saved["payload"]
         self.assertTrue(payload["cosmicStrife"]["enabled"])
         self.assertTrue(payload["cosmicStrife"]["currencyWars.enabled"])
+        self.assertTrue(payload["missionAccomplished"]["enabled"])
+        self.assertTrue(payload["missionAccomplished"]["exitGame"])
         self.assertNotIn("username", payload["startGame"])
         self.assertNotIn("password", payload["startGame"])
+
+        with self.assertRaises(self.mod.SRAClientError):
+            await client.update_task_option("sra_10001_main", "missionAccomplished", "exitGame", False)
+        with self.assertRaises(self.mod.SRAClientError):
+            await client.update_task_option("sra_10001_main", "missionAccomplished", "enabled", False)

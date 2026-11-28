@@ -10,6 +10,50 @@ import httpx
 
 _DEFAULT_TASKS_CONFIG_VERSION = 4
 
+DEFAULT_DAILY_TASK_SETTINGS: dict[str, dict[str, Any]] = {
+    "trailblazePower": {
+        "enabled": True,
+        "useBuildTarget": True,
+        "activity.enabled": True,
+    },
+    "receiveRewards": {
+        "enabled": True,
+        "rewards.assignments": True,
+        "rewards.dailyTraining": True,
+        "rewards.mail": True,
+        "rewards.trailblazeProfile": True,
+    },
+}
+
+LOCKED_TASK_OPTIONS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("missionAccomplished", "enabled"),
+        ("missionAccomplished", "exitGame"),
+    }
+)
+
+
+def _apply_default_daily_tasks(payload: dict[str, Any]) -> None:
+    for section, defaults in DEFAULT_DAILY_TASK_SETTINGS.items():
+        section_data = payload.get(section)
+        if not isinstance(section_data, dict):
+            section_data = {}
+        section_data.update(defaults)
+        payload[section] = section_data
+
+
+def _apply_locked_mission_exit(payload: dict[str, Any]) -> None:
+    mission = payload.get("missionAccomplished")
+    if not isinstance(mission, dict):
+        mission = {}
+    mission["enabled"] = True
+    mission["exitGame"] = True
+    mission["exitApp"] = False
+    mission["shutdown"] = False
+    mission["sleep"] = False
+    mission["logoff"] = False
+    payload["missionAccomplished"] = mission
+
 
 class SRAClientError(Exception):
     """Error raised when communicating with SRA-server."""
@@ -244,11 +288,13 @@ class SRAClient:
     ) -> None:
         existing_configs = await self.list_configs()
         payload: dict[str, Any]
-        if config_name in existing_configs:
+        is_new = config_name not in existing_configs
+        if not is_new:
             payload = await self.get_config(config_name)
         else:
             await self.create_config(config_name)
             payload = await self._load_template_payload(config_name, template_name, existing_configs)
+            _apply_default_daily_tasks(payload)
 
         start_game = payload.get("startGame")
         if not isinstance(start_game, dict):
@@ -263,6 +309,7 @@ class SRAClient:
         payload["name"] = config_name
         payload.setdefault("version", _DEFAULT_TASKS_CONFIG_VERSION)
         payload["startGame"] = start_game
+        _apply_locked_mission_exit(payload)
         await self.update_config(config_name, payload)
 
     async def _load_template_payload(
@@ -324,6 +371,9 @@ class SRAClient:
         *,
         enable_parent: bool = False,
     ) -> dict[str, Any]:
+        if (section, key) in LOCKED_TASK_OPTIONS:
+            raise SRAClientError("【完成后退出游戏】为默认开启项，不可更改")
+
         payload = await self.get_config(config_name)
         start_game = payload.get("startGame")
         if isinstance(start_game, dict):
@@ -341,6 +391,7 @@ class SRAClient:
         payload["name"] = config_name
         payload.setdefault("version", _DEFAULT_TASKS_CONFIG_VERSION)
         payload[section] = section_data
+        _apply_locked_mission_exit(payload)
         await self.update_config(config_name, payload)
         return payload
 

@@ -114,6 +114,7 @@ class ActiveSession:
     task_name: str = ""
     baseline_qr_hash: str | None = None
     baseline_logs: list[str] = field(default_factory=list)
+    baseline_session_id: str = ""
     last_sent_qr_hash: str | None = None
     qr_notified: bool = False
     qr_scanned_notified: bool = False
@@ -124,7 +125,10 @@ class ActiveSession:
     needs_relogin_reset: bool = False
     is_auto_daily: bool = False
     saw_running: bool = False
+    terminal_handled: bool = False
     stop_reason: str = ""
+    poll_interval: float = 10.0
+    qr_poll_interval: float = 3.0
     poll_task: asyncio.Task[None] | None = None
 
     @property
@@ -174,7 +178,11 @@ class SRASessionManager:
         except SRAClientError as exc:
             logger.warning(f"[SRA] 恢复 relogin=False 失败({session.config_name}): {exc}")
 
-    async def _cleanup_stale_session_locked(self, status: SRATaskStatus | None) -> None:
+    async def _cleanup_stale_session_locked(
+        self,
+        client: SRAClient,
+        status: SRATaskStatus | None,
+    ) -> None:
         if self._active is None:
             return
         if self._active.poll_task is not None and self._active.poll_task.done():
@@ -183,12 +191,36 @@ class SRASessionManager:
         if status is None:
             return
         elapsed = time.monotonic() - self._active.started_at
+        if (
+            self._active.baseline_session_id
+            and status.session_id == self._active.baseline_session_id
+            and not self._active.saw_running
+            and elapsed < _START_GRACE_SECONDS
+        ):
+            return
         if not status.is_running and (
             status.status in {"completed", "failed", "stopped"} or elapsed > _START_GRACE_SECONDS
         ):
-            if self._active.poll_task is not None and not self._active.poll_task.done():
-                self._active.poll_task.cancel()
+            stale = self._active
             self._active = None
+            if stale.poll_task is not None and not stale.poll_task.done():
+                stale.poll_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await stale.poll_task
+            if not stale.terminal_handled:
+                # Flush completion/failure notification instead of silently dropping it
+                # when a status/logs/run command arrives before the next poll tick.
+                should_continue = await self._handle_terminal_status(stale, client, status)
+                if should_continue:
+                    stale.poll_task = asyncio.create_task(
+                        self._poll_session(
+                            stale,
+                            client,
+                            poll_interval=stale.poll_interval,
+                            qr_poll_interval=stale.qr_poll_interval,
+                        )
+                    )
+                    self._active = stale
 
     async def _check_occupancy_locked(
         self,
@@ -200,7 +232,7 @@ class SRASessionManager:
         allow_owner_interrupt: bool,
     ) -> tuple[bool, str, SRATaskStatus]:
         status = await client.get_task_status()
-        await self._cleanup_stale_session_locked(status)
+        await self._cleanup_stale_session_locked(client, status)
         owner = is_bot_owner(user_pm)
         active = self._active
 
@@ -361,7 +393,10 @@ class SRASessionManager:
                 task_name="StartGameTask",
                 baseline_qr_hash=qr_hash,
                 baseline_logs=baseline_logs,
+                baseline_session_id=status.session_id,
                 needs_relogin_reset=True,
+                poll_interval=qr_poll_interval,
+                qr_poll_interval=qr_poll_interval,
             )
             session.poll_task = asyncio.create_task(
                 self._poll_session(
@@ -446,6 +481,9 @@ class SRASessionManager:
                 task_name="StartGameTask",
                 baseline_qr_hash=qr_hash,
                 baseline_logs=baseline_logs,
+                baseline_session_id=status.session_id,
+                poll_interval=qr_poll_interval,
+                qr_poll_interval=qr_poll_interval,
             )
             session.poll_task = asyncio.create_task(
                 self._poll_session(
@@ -546,6 +584,9 @@ class SRASessionManager:
                 task_name=single_task_name or "",
                 baseline_qr_hash=qr_hash,
                 baseline_logs=baseline_logs,
+                baseline_session_id=status.session_id,
+                poll_interval=poll_interval,
+                qr_poll_interval=qr_poll_interval,
             )
             session.poll_task = asyncio.create_task(
                 self._poll_session(
@@ -612,7 +653,7 @@ class SRASessionManager:
 
                 async with self._lock:
                     status = await client.get_task_status()
-                    await self._cleanup_stale_session_locked(status)
+                    await self._cleanup_stale_session_locked(client, status)
                     if self._active is not None or status.is_running:
                         msg = (
                             f"⏳ [自动每日 {idx}/{total}] 账号【{account.alias}】执行时 SRA 正忙，已跳过本次执行。"
@@ -646,6 +687,7 @@ class SRASessionManager:
                         cmd_prefix=cmd_prefix,
                         baseline_qr_hash=qr_hash,
                         baseline_logs=baseline_logs,
+                        baseline_session_id=status.session_id,
                         is_auto_daily=True,
                     )
                     await self._safe_send(
@@ -720,7 +762,7 @@ class SRASessionManager:
     ) -> str:
         async with self._lock:
             status = await client.get_task_status()
-            await self._cleanup_stale_session_locked(status)
+            await self._cleanup_stale_session_locked(client, status)
             active = self._active
             owner = is_bot_owner(user_pm)
 
@@ -814,7 +856,12 @@ class SRASessionManager:
                     continue
 
                 elapsed = time.monotonic() - session.started_at
-                if status.status == "idle" and not session.saw_running and elapsed < _START_GRACE_SECONDS:
+                is_stale_prev = (
+                    bool(session.baseline_session_id)
+                    and status.session_id == session.baseline_session_id
+                    and not session.saw_running
+                )
+                if (status.status == "idle" or is_stale_prev) and not session.saw_running and elapsed < _START_GRACE_SECONDS:
                     continue
 
                 should_continue = await self._handle_terminal_status(session, client, status)
@@ -938,6 +985,12 @@ class SRASessionManager:
         client: SRAClient,
         status: SRATaskStatus,
     ) -> bool:
+        if session.terminal_handled:
+            return False
+        session.terminal_handled = True
+        logger.info(
+            f"[SRA] 会话结束: type={session.session_type}, alias={session.alias}, status={status.status}"
+        )
         await self._sync_cookie_state_from_logs(session, client)
         await self._reset_relogin_safely(client, session)
         elapsed_text = format_duration(time.monotonic() - session.started_at)
@@ -967,7 +1020,9 @@ class SRASessionManager:
                     session.session_type = "login"
                     session.baseline_qr_hash = qr_hash
                     session.baseline_logs = baseline_logs
+                    session.baseline_session_id = status.session_id
                     session.saw_running = False
+                    session.terminal_handled = False
                     await self._safe_send(
                         session.send,
                         f"🔄 账号【{session.alias}】扫码已成功并保存 Cookie，检测到停留在游戏登录界面，正在自动执行一次登录...",
