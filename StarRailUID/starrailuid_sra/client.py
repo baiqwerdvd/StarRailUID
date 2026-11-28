@@ -431,6 +431,22 @@ class SRAClient:
         )
         return success, message
 
+    async def call_operator(
+        self,
+        method: str,
+        params: dict[str, Any] | None = None,
+    ) -> tuple[bool, str, Any]:
+        return await self._request_envelope(
+            "POST",
+            "/api/operator/call",
+            json_body={"method": method, "params": params or {}},
+            allow_business_failure=True,
+        )
+
+    async def exit_game(self) -> tuple[bool, str]:
+        success, message, _ = await self.call_operator("kill", {})
+        return success, message
+
     async def get_task_status(self) -> SRATaskStatus:
         _, _, data = await self._request_envelope("GET", "/api/task/status")
         return SRATaskStatus.from_payload(data)

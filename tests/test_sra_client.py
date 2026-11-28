@@ -210,3 +210,17 @@ class SRAClientTests(unittest.IsolatedAsyncioTestCase):
             await client.update_task_option("sra_10001_main", "missionAccomplished", "exitGame", False)
         with self.assertRaises(self.mod.SRAClientError):
             await client.update_task_option("sra_10001_main", "missionAccomplished", "enabled", False)
+
+    async def test_exit_game_calls_operator_kill(self):
+        resp = _FakeResponse(
+            200,
+            {"success": True, "message": "Method 'kill' called", "data": None},
+        )
+        client, recorded = self._make_client(lambda *_a: resp)
+        ok, msg = await client.exit_game()
+        self.assertTrue(ok)
+        self.assertIn("kill", msg)
+        method, url, _headers, body, _params = recorded[0]
+        self.assertEqual(method, "POST")
+        self.assertTrue(url.endswith("/api/operator/call"))
+        self.assertEqual(body, {"method": "kill", "params": {}})

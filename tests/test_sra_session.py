@@ -24,6 +24,7 @@ class _FakeSRAClient:
         self.configs = ["Default"]
         self.relogin_updates = []
         self.stop_calls = 0
+        self.exit_game_calls = 0
         self.single_calls = []
         self.run_calls = []
 
@@ -76,6 +77,10 @@ class _FakeSRAClient:
         self.stop_calls += 1
         self.current_status = self.client_mod.SRATaskStatus(status="stopped")
         return True, "Stop signal sent"
+
+    async def exit_game(self):
+        self.exit_game_calls += 1
+        return True, "Method 'kill' called"
 
 
 class SRASessionAndCommandTests(unittest.IsolatedAsyncioTestCase):
@@ -142,6 +147,7 @@ class SRASessionAndCommandTests(unittest.IsolatedAsyncioTestCase):
                     get_sra_poll_interval=lambda: 0.01,
                     get_sra_qr_poll_interval=lambda: 0.01,
                     get_sra_request_timeout=lambda: 5.0,
+                    get_sra_task_timeout_seconds=lambda: 1800.0,
                 ),
                 "StarRailUID.utils.error_reply": stub_module("StarRailUID.utils.error_reply", prefix="sr"),
                 "StarRailUID.utils.resource.RESOURCE_PATH": stub_module(
@@ -224,6 +230,7 @@ class SRASessionAndCommandTests(unittest.IsolatedAsyncioTestCase):
         stop_msg = await self.manager.stop_current(fake, user_id="10001", user_pm=6)
         self.assertIn("登录态 Cookie 已保存", stop_msg)
         self.assertEqual(fake.relogin_updates[-1], ("sra_10001_大号", False))
+        self.assertEqual(fake.exit_game_calls, 1)
         self.assertTrue(self.store.get_active_account("10001").cookie_valid)
 
     async def test_post_qr_cookie_saved_auto_retries_login_if_stuck(self):
@@ -305,6 +312,7 @@ class SRASessionAndCommandTests(unittest.IsolatedAsyncioTestCase):
         fake.current_status = self.client_mod.SRATaskStatus(status="completed")
         await asyncio.wait_for(self.manager.active_session.poll_task, timeout=1.0)
         self.assertTrue(any("执行完成" in m for m in owner_msgs))
+        self.assertEqual(fake.exit_game_calls, 2)
 
     async def test_option_a_expired_login_warns_and_sends_qr_and_notifies_failure(self):
         fake = _FakeSRAClient(self.client_mod)
@@ -339,6 +347,7 @@ class SRASessionAndCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(
             any(isinstance(m, str) and "账号登录失败" in m and "重新扫码" in m for m in sent)
         )
+        self.assertEqual(fake.exit_game_calls, 1)
         self.assertFalse(self.store.get_active_account("10001").cookie_valid)
 
     async def test_auto_daily_queue_runs_accounts_in_order(self):
@@ -377,6 +386,7 @@ class SRASessionAndCommandTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(fake.run_calls, ["sra_20002_小号", "sra_10001_大号"])
         self.assertEqual(len(summaries), 2)
+        self.assertEqual(fake.exit_game_calls, 2)
         self.assertTrue(any("执行完成" in m for m in notices["20002"]))
         self.assertTrue(any("执行完成" in m for m in notices["10001"]))
 
@@ -403,8 +413,59 @@ class SRASessionAndCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(allowed)
         self.assertEqual(status.status, "completed")
         self.assertIsNone(self.manager.active_session)
+        self.assertEqual(fake.exit_game_calls, 1)
         done_msgs = [m for m in sent if isinstance(m, str) and "执行完成" in m]
         self.assertEqual(len(done_msgs), 1)
+
+    async def test_daily_task_failure_exits_game_and_notifies(self):
+        fake = _FakeSRAClient(self.client_mod)
+        self.store.bind_account("10001", "大号", "sra_10001_大号", cookie_valid=True)
+        sent = []
+
+        await self.manager.start_task(
+            fake,
+            user_id="10001",
+            user_pm=6,
+            selector=None,
+            template_config="Default",
+            send=AsyncMock(side_effect=sent.append),
+            cmd_prefix="srsra",
+            poll_interval=0.005,
+            qr_poll_interval=0.005,
+        )
+        fake.current_status = self.client_mod.SRATaskStatus(status="failed", error="combat stuck")
+        await asyncio.wait_for(self.manager.active_session.poll_task, timeout=1.0)
+
+        self.assertIsNone(self.manager.active_session)
+        self.assertEqual(fake.exit_game_calls, 1)
+        self.assertTrue(any(isinstance(m, str) and "每日任务失败" in m for m in sent))
+
+    async def test_task_timeout_stops_task_exits_game_and_releases_occupancy(self):
+        fake = _FakeSRAClient(self.client_mod)
+        self.store.bind_account("10001", "大号", "sra_10001_大号", cookie_valid=True)
+        sent = []
+
+        reply = await self.manager.start_task(
+            fake,
+            user_id="10001",
+            user_pm=6,
+            selector=None,
+            template_config="Default",
+            send=AsyncMock(side_effect=sent.append),
+            cmd_prefix="srsra",
+            poll_interval=0.01,
+            qr_poll_interval=0.01,
+            task_timeout=0.02,
+        )
+        self.assertIn("超时自动结束并退出游戏", reply)
+        await asyncio.wait_for(self.manager.active_session.poll_task, timeout=1.0)
+
+        self.assertIsNone(self.manager.active_session)
+        self.assertGreaterEqual(fake.stop_calls, 1)
+        self.assertEqual(fake.exit_game_calls, 1)
+        self.assertTrue(
+            any(isinstance(m, str) and "已自动停止任务并已退出游戏" in m for m in sent)
+        )
 
     async def test_unbind_deletes_server_config_and_legacy_delete_config_works(self):
         fake = _FakeSRAClient(self.client_mod)

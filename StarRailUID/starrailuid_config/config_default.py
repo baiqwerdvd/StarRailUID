@@ -79,6 +79,11 @@ CONIFG_DEFAULT: Dict[str, GSC] = {
         "请求SRA服务端HTTP接口的超时秒数",
         "15",
     ),
+    "SRATaskTimeoutMinutes": GsStrConfig(
+        "SRA每日任务超时时间(分钟)",
+        "单个每日/单项任务最长运行分钟数(默认30), 超时自动结束任务并退出游戏",
+        "30",
+    ),
     "SRAAutoDailyTime": GsListStrConfig(
         "SRA自动每日时间设置",
         "每天按队列自动执行SRA每日任务的时间(时,分), 默认每天06:00",

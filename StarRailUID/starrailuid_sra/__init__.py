@@ -17,6 +17,7 @@ from ..starrailuid_config.sr_config import (
     get_sra_qr_poll_interval,
     get_sra_request_timeout,
     get_sra_server_url,
+    get_sra_task_timeout_seconds,
     get_sra_template_config,
     get_sra_trigger,
 )
@@ -436,6 +437,7 @@ async def run_scheduled_auto_daily() -> list[str]:
         poll_interval=get_sra_poll_interval(),
         qr_poll_interval=get_sra_qr_poll_interval(),
         send_resolver=_resolve_auto_daily_sender,
+        task_timeout=get_sra_task_timeout_seconds(),
     )
 
 
@@ -948,6 +950,7 @@ async def handle_sra_command(bot: Bot, ev: Event, action: str, rest: str) -> Non
                 cmd_prefix=cmd,
                 poll_interval=get_sra_poll_interval(),
                 qr_poll_interval=get_sra_qr_poll_interval(),
+                task_timeout=get_sra_task_timeout_seconds(),
             )
             await bot.send(reply)
             return
@@ -971,6 +974,7 @@ async def handle_sra_command(bot: Bot, ev: Event, action: str, rest: str) -> Non
                 poll_interval=get_sra_poll_interval(),
                 qr_poll_interval=get_sra_qr_poll_interval(),
                 single_task_name=task_name,
+                task_timeout=get_sra_task_timeout_seconds(),
             )
             await bot.send(reply)
             return
