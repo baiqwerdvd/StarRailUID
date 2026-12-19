@@ -1,7 +1,7 @@
 # flake8: noqa
 from __future__ import annotations
 
-from gsuid_core.utils.api.mys.api import ApiEndpoint
+from core_mihoyo.mys.api import ApiEndpoint
 
 OLD_URL = "https://api-takumi.mihoyo.com"
 OS_OLD_URL = "https://api-os-takumi.mihoyo.com"

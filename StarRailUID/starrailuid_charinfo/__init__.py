@@ -2,13 +2,13 @@ import re
 from pathlib import Path
 from typing import Tuple, cast
 
+from core_mihoyo.api import GsBind
 from gsuid_core.bot import Bot
 from gsuid_core.logger import logger
 from gsuid_core.message_models import Button
 from gsuid_core.models import Event
 from gsuid_core.sv import SV
 from gsuid_core.utils.database.api import get_uid
-from gsuid_core.utils.database.models import GsBind
 from gsuid_core.utils.image.convert import convert_img
 from PIL import Image
 from starrail_damage_cal.map import SR_MAP_PATH

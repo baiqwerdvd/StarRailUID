@@ -3,8 +3,8 @@ from io import BytesIO
 from pathlib import Path
 
 from PIL import Image, ImageDraw
+from core_mihoyo.api import GsBind, GsUser
 from gsuid_core.logger import logger
-from gsuid_core.utils.database.models import GsBind, GsUser
 from gsuid_core.utils.image.convert import convert_img
 from httpx import AsyncClient
 

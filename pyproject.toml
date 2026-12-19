@@ -81,3 +81,8 @@ dev = ["pre-commit>=4.5.1,<5", "ruff>=0.15.8,<1"]
 [build-system]
 requires = ["pdm-backend>=2.4.7,<3"]
 build-backend = "pdm.backend"
+
+[tool.gsuid]
+require_plugins = [
+    { id = "core_mihoyo", min_version = "0.1.0", reason = "提供米游社 API、账号与绑定数据表、每日签到及米游社错误码" },
+]
