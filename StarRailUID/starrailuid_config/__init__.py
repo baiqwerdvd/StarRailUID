@@ -1,12 +1,11 @@
 import re
 
+from core_mihoyo.api import CK_HINT, GsBind, GsUser
 from gsuid_core.bot import Bot
 from gsuid_core.logger import logger
 from gsuid_core.models import Event
 from gsuid_core.subscribe import Subscribe, gs_subscribe
 from gsuid_core.sv import SV
-from gsuid_core.utils.database.models import GsBind, GsUser
-from gsuid_core.utils.error_reply import CK_HINT
 
 from ..utils.error_reply import UID_HINT
 from ..utils.error_reply import prefix as P

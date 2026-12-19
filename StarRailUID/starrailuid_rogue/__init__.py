@@ -1,11 +1,11 @@
 import re
 
+from core_mihoyo.api import GsBind
 from gsuid_core.bot import Bot
 from gsuid_core.logger import logger
 from gsuid_core.models import Event
 from gsuid_core.sv import SV
 from gsuid_core.utils.database.api import get_uid
-from gsuid_core.utils.database.models import GsBind
 
 from .draw_rogue_card import draw_rogue_img, draw_rogue_locust_img
 from .draw_rogue_tourn_card import draw_rogue_tourn_img
