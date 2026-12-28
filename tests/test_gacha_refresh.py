@@ -78,6 +78,8 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
                 "StarRailUID.utils.resource.RESOURCE_PATH", PLAYER_PATH=self.root
             ),
         }
+        # GsUser moved to core_mihoyo in #78.
+        stubs["core_mihoyo.api"] = stubs["gsuid_core.utils.database.models"]
         storage_path = "StarRailUID/starrailuid_gachalog/storage.py"
         if (ROOT / storage_path).exists():
             self.storage = load_module(storage_path)
