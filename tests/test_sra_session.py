@@ -1,4 +1,3 @@
-# ruff: noqa: RUF001
 import asyncio
 import hashlib
 import json
@@ -162,8 +161,8 @@ class SRASessionAndCommandTests(unittest.IsolatedAsyncioTestCase):
     def _qr(self, data: bytes):
         return self.client_mod.SRAQRCode(image_bytes=data, sha256=hashlib.sha256(data).hexdigest())
 
-    async def _wait_until(self, predicate, timeout: float = 1.0):
-        deadline = asyncio.get_running_loop().time() + timeout
+    async def _wait_until(self, predicate):
+        deadline = asyncio.get_running_loop().time() + 1.0
         while asyncio.get_running_loop().time() < deadline:
             if predicate():
                 return
@@ -344,9 +343,7 @@ class SRASessionAndCommandTests(unittest.IsolatedAsyncioTestCase):
         fake.logs.append("15:03:01 | ERROR | 等待扫码登录超时")
         fake.current_status = self.client_mod.SRATaskStatus(status="failed", error="login timeout")
         await asyncio.wait_for(self.manager.active_session.poll_task, timeout=1.0)
-        self.assertTrue(
-            any(isinstance(m, str) and "账号登录失败" in m and "重新扫码" in m for m in sent)
-        )
+        self.assertTrue(any(isinstance(m, str) and "账号登录失败" in m and "重新扫码" in m for m in sent))
         self.assertEqual(fake.exit_game_calls, 1)
         self.assertFalse(self.store.get_active_account("10001").cookie_valid)
 
@@ -463,9 +460,7 @@ class SRASessionAndCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.manager.active_session)
         self.assertGreaterEqual(fake.stop_calls, 1)
         self.assertEqual(fake.exit_game_calls, 1)
-        self.assertTrue(
-            any(isinstance(m, str) and "已自动停止任务并已退出游戏" in m for m in sent)
-        )
+        self.assertTrue(any(isinstance(m, str) and "已自动停止任务并已退出游戏" in m for m in sent))
 
     async def test_unbind_deletes_server_config_and_legacy_delete_config_works(self):
         fake = _FakeSRAClient(self.client_mod)
