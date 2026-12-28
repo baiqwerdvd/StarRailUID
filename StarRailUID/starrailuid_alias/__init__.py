@@ -2,13 +2,10 @@ from gsuid_core.bot import Bot
 from gsuid_core.models import Event
 from gsuid_core.sv import SV
 
-from starrail_damage_cal.map import SR_MAP_PATH
-
 from .alias_manager import (
     add_user_alias,
     get_alias_list,
     get_canonical_name,
-    get_char_id_by_alias,
     is_builtin_alias,
     remove_user_alias,
     resolve_char_id,
@@ -16,7 +13,7 @@ from .alias_manager import (
 
 sv_sr_alias = SV("sr角色别名", priority=5)
 
-_NAME_PATTERN = r"[一-龥a-zA-Z0-9\-—·•.()（）]{1,20}"
+_NAME_PATTERN = r"[一-龥a-zA-Z0-9Ａ-Ｚａ-ｚ０-９\-—·•・.．()（）&＆★#＃ \u3000]{1,20}"  # noqa: RUF001
 
 
 @sv_sr_alias.on_regex(
@@ -46,7 +43,9 @@ async def sr_alias_list(bot: Bot, ev: Event):
 async def sr_alias_add(bot: Bot, ev: Event):
     """添加角色别名：sr添加呆毛王别名saber"""
     char_name = ev.regex_dict["char_name"]
-    new_alias = ev.regex_dict["new_alias"]
+    new_alias = ev.regex_dict["new_alias"].strip()
+    if not new_alias:
+        return await bot.send("[星铁] 别名不能为空")
 
     char_id = resolve_char_id(char_name)
     if char_id is None:
@@ -57,7 +56,9 @@ async def sr_alias_add(bot: Bot, ev: Event):
         await bot.send(f"[星铁] 已为角色【{canonical}】添加别名: {new_alias}")
     else:
         occupied_by = resolve_char_id(new_alias)
-        occupied_name = get_canonical_name(occupied_by) if occupied_by else "未知"
+        if not occupied_by:
+            return await bot.send(f"[星铁] 别名「{new_alias}」与多个角色重名")
+        occupied_name = get_canonical_name(occupied_by)
         await bot.send(f"[星铁] 别名「{new_alias}」已被角色【{occupied_name}】占用")
 
 
@@ -68,7 +69,7 @@ async def sr_alias_add(bot: Bot, ev: Event):
 async def sr_alias_del(bot: Bot, ev: Event):
     """删除角色别名：sr删除呆毛王别名saber"""
     char_name = ev.regex_dict["char_name"]
-    del_alias = ev.regex_dict["del_alias"]
+    del_alias = ev.regex_dict["del_alias"].strip()
 
     char_id = resolve_char_id(char_name)
     if char_id is None:

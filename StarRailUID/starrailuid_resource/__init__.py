@@ -14,6 +14,7 @@ import starrail_damage_cal.map.SR_MAP_PATH  # noqa: F401 - load modules before r
 import starrail_damage_cal.update as srdc_update
 
 from .resource_status import inspect_data, inspect_icons, last_sync_summary, save_sync_result
+from ..starrailuid_alias.alias_manager import reload_aliases
 from ..utils.excel.read_excel import update_light_cone_ranks
 from ..utils.resource.RESOURCE_PATH import CHAR_ICON_PATH, MAIN_PATH, WEAPON_PATH
 from ..utils.resource.download_all_file import check_use
@@ -119,6 +120,7 @@ async def _sync_data_files() -> tuple[str, bool]:
 async def _reload_data_modules() -> str:
     try:
         srdc_update.refresh_loaded_data()
+        reload_aliases()
     except Exception:
         logger.exception("刷新数据时出错")
         return "⚠️ 数据刷新可能发生异常，建议重新启动以重载数据"

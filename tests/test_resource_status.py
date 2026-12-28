@@ -39,7 +39,11 @@ class ResourceStatusTests(unittest.IsolatedAsyncioTestCase):
         service.on_fullmatch.side_effect = lambda *_: lambda function: function
         self.download = AsyncMock(return_value="sr全部资源下载完成!")
         self.ranks = AsyncMock(return_value="光锥评价数据已是最新版本")
+        self.reload_aliases = Mock()
         self.stubs = {
+            "StarRailUID.starrailuid_alias.alias_manager": stub_module(
+                "alias_manager", reload_aliases=self.reload_aliases
+            ),
             "starrail_damage_cal": stub_module(
                 "starrail_damage_cal", data_paths=self.paths, update=self.updater
             ),
@@ -65,6 +69,10 @@ class ResourceStatusTests(unittest.IsolatedAsyncioTestCase):
             ),
         }
         self.module = self.load()
+
+    async def test_refresh_reloads_aliases(self):
+        await self.module._reload_data_modules()  # noqa: SLF001
+        self.reload_aliases.assert_called_once_with()
 
     def load(self):
         self.stubs["StarRailUID.starrailuid_resource.resource_status"] = load_module(

@@ -1,5 +1,6 @@
 """角色别名管理：内置别名(starrail_damage_cal) + 用户自定义别名(json文件)。"""
 import json
+import unicodedata
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -62,12 +63,23 @@ def get_char_id_by_alias(name: str) -> Optional[str]:
     return None
 
 
+def _name_key(name: str) -> str:
+    key = "".join(unicodedata.normalize("NFKC", name).casefold().split())
+    return key.replace("·", "•").replace("・", "•")
+
+
+def _matching_ids(name: str) -> set[str]:
+    key = _name_key(name)
+    matches = {cid for cid, std in SR_MAP_PATH.avatarId2Name.items() if _name_key(std) == key}
+    matches.update(
+        cid for cid, aliases in _merged_aliases.items() if any(_name_key(a) == key for a in aliases)
+    )
+    return matches
+
+
 def resolve_char_id(name: str) -> Optional[str]:
-    """解析角色名/别名为 char_id。
-    优先查别名表，找不到则通过 avatarId2Name 标准名匹配。
-    这样即使角色没有别名条目，用标准名也能找到。
-    """
-    # 1. 查别名表（内置 + 用户）
+    """先精确匹配再尝试唯一的规范化匹配。"""
+    name = name.strip()
     result = get_char_id_by_alias(name)
     if result is not None:
         return result
@@ -75,7 +87,10 @@ def resolve_char_id(name: str) -> Optional[str]:
     for cid, std_name in SR_MAP_PATH.avatarId2Name.items():
         if std_name == name:
             return cid
-    return None
+    if not name:
+        return None
+    matches = _matching_ids(name)
+    return matches.pop() if len(matches) == 1 else None
 
 
 def get_canonical_name(char_id: str) -> Optional[str]:
@@ -95,8 +110,8 @@ def get_alias_list(char_id: str) -> List[str]:
 def add_user_alias(char_id: str, alias: str) -> bool:
     """为角色添加用户别名，返回 True 表示成功。"""
     # 检查别名是否已被占用（别名表 + 标准名）
-    existing = resolve_char_id(alias)
-    if existing is not None:
+    alias = alias.strip()
+    if not alias or _matching_ids(alias):
         return False
     user_aliases = _load_user_aliases()
     user_aliases.setdefault(char_id, [])
@@ -110,6 +125,7 @@ def add_user_alias(char_id: str, alias: str) -> bool:
 def remove_user_alias(char_id: str, alias: str) -> bool:
     """删除角色的用户别名，返回 True 表示成功。"""
     user_aliases = _load_user_aliases()
+    alias = alias.strip()
     char_aliases = user_aliases.get(char_id, [])
     if alias not in char_aliases:
         return False

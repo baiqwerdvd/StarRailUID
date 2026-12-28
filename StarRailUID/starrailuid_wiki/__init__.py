@@ -1,4 +1,4 @@
-import re
+from pathlib import Path
 
 from gsuid_core.bot import Bot
 from gsuid_core.logger import logger
@@ -26,17 +26,23 @@ sv_sr_wiki = SV("星铁WIKI")
 sv_sr_guide = SV("星铁攻略")
 
 
+async def _character_image(folder: Path, name: str) -> Path:
+    char_id = await alias_to_char_id(name)
+    if char_id:
+        image = folder / f"{char_id}.png"
+        if image.is_file():
+            return image
+    # Older resource packs may only have a shared image for multiple forms.
+    canonical = await alias_to_char_name(name)
+    fallback = await name_to_avatar_id(canonical)
+    return folder / f"{fallback}.png"
+
+
 @sv_sr_wiki.on_prefix("角色图鉴")
 async def send_role_wiki_pic(bot: Bot, ev: Event):
-    char_name = " ".join(re.findall("[a-zA-Z_\u4e00-\u9fa5]+", ev.text))
+    char_name = ev.text.strip()
     logger.info(f"开始获取{char_name}图鉴")
-    if "开拓者" in str(char_name):
-        char_name = "开拓者"
-    char_id = await name_to_avatar_id(char_name)
-    if char_id == "":
-        char_name = await alias_to_char_name(char_name)
-        char_id = await name_to_avatar_id(char_name)
-    img = WIKI_ROLE_PATH / f"{char_id}.png"
+    img = await _character_image(WIKI_ROLE_PATH, char_name)
     if img.exists():
         img = await convert_img(img)
         logger.info(f"获得{char_name}图鉴图片成功!")
@@ -47,28 +53,20 @@ async def send_role_wiki_pic(bot: Bot, ev: Event):
 
 @sv_sr_guide.on_prefix("角色攻略")
 async def send_role_guide_pic(bot: Bot, ev: Event):
-    char_name = " ".join(re.findall("[a-zA-Z_\u4e00-\u9fa5]+", ev.text))
+    char_name = ev.text.strip()
     logger.info(f"开始获取{char_name}图鉴")
-    char_id = await alias_to_char_id(char_name)
-    if char_id is None:
-        if "开拓者" in str(char_name):
-            char_name = "开拓者"
-        char_id = await name_to_avatar_id(char_name)
-        if char_id == "":
-            char_name = await alias_to_char_name(char_name)
-            char_id = await name_to_avatar_id(char_name)
-    img = GUIDE_CHARACTER_PATH / f"{char_id}.png"
+    img = await _character_image(GUIDE_CHARACTER_PATH, char_name)
     if img.exists():
         img = await convert_img(img)
-        logger.info(f"获得{char_id}图鉴图片成功!")
+        logger.info(f"获得{char_name}攻略图片成功!")
         await bot.send(img)
     else:
-        logger.warning(f"未找到{char_id}图鉴图片")
+        logger.warning(f"未找到{char_name}攻略图片")
 
 
 @sv_sr_guide.on_prefix("光锥攻略")
 async def send_weapon_guide_pic(bot: Bot, ev: Event):
-    msg = " ".join(re.findall("[a-zA-Z_\u4e00-\u9fa5]+", ev.text))
+    msg = ev.text.strip()
     logger.info(f"开始获取{msg}图鉴")
     light_cone_id = await name_to_weapon_id(msg)
     img = GUIDE_LIGHT_CONE_PATH / f"{light_cone_id}.png"
@@ -82,7 +80,7 @@ async def send_weapon_guide_pic(bot: Bot, ev: Event):
 
 @sv_sr_wiki.on_prefix("遗器")
 async def send_relic_wiki_pic(bot: Bot, ev: Event):
-    msg = " ".join(re.findall("[a-zA-Z_\u4e00-\u9fa5]+", ev.text))
+    msg = ev.text.strip()
     logger.info(f"开始获取{msg}遗器")
     set_id = await name_to_relic_set_id(msg)
     img = WIKI_RELIC_PATH / f"{set_id}.png"
@@ -96,15 +94,9 @@ async def send_relic_wiki_pic(bot: Bot, ev: Event):
 
 @sv_sr_wiki.on_prefix("突破材料")
 async def send_material_for_role_wiki_pic(bot: Bot, ev: Event):
-    char_name = " ".join(re.findall("[a-zA-Z_\u4e00-\u9fa5]+", ev.text))
+    char_name = ev.text.strip()
     logger.info(f"开始获取{char_name}突破材料")
-    if "开拓者" in str(char_name):
-        char_name = "开拓者"
-    char_id = await name_to_avatar_id(char_name)
-    if char_id == "":
-        char_name = await alias_to_char_name(char_name)
-        char_id = await name_to_avatar_id(char_name)
-    img = WIKI_MATERIAL_FOR_ROLE / f"{char_id}.png"
+    img = await _character_image(WIKI_MATERIAL_FOR_ROLE, char_name)
     if img.exists():
         img = await convert_img(img)
         logger.info(f"获得{char_name}突破材料图片成功!")
@@ -115,7 +107,7 @@ async def send_material_for_role_wiki_pic(bot: Bot, ev: Event):
 
 @sv_sr_wiki.on_prefix("武器")
 async def send_light_cone_wiki_pic(bot: Bot, ev: Event):
-    msg = " ".join(re.findall("[a-zA-Z_\u4e00-\u9fa5]+", ev.text))
+    msg = ev.text.strip()
     logger.info(f"开始获取{msg}武器")
     light_cone_id = await name_to_weapon_id(msg)
     img = WIKI_LIGHT_CONE_PATH / f"{light_cone_id}.png"

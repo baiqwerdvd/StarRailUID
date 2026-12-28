@@ -5,7 +5,7 @@
       {
         "name": "绑定uid",
         "desc": "绑定你的星铁UID",
-        "eg": "绑定uid123456",
+        "eg": "绑定uid123456789",
         "need_ck": false,
         "need_sk": false,
         "need_admin": false
@@ -136,6 +136,30 @@
         "need_admin": false
       },
       {
+        "name": "货币战争",
+        "desc": "查询货币战争战绩",
+        "eg": "货币战争",
+        "need_ck": true,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "兑换码",
+        "desc": "查询前瞻直播兑换码",
+        "eg": "兑换码",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "刷新抽卡记录",
+        "desc": "通过已登录账号更新记录",
+        "eg": "刷新抽卡记录",
+        "need_ck": true,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
         "name": "差分宇宙",
         "desc": "查询差分宇宙及演算战绩",
         "eg": "差分宇宙",
@@ -146,8 +170,16 @@
     ]
   },
   "面板服务": {
-    "desc": "数据源由Mihomo提供",
+    "desc": "米游社或 Mihomo",
     "data": [
+      {
+        "name": "[角色]别名",
+        "desc": "查看角色别名列表",
+        "eg": "银狼LV.999别名",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
       {
         "name": "强制刷新",
         "desc": "刷新自己游戏内面板数据",
@@ -159,7 +191,7 @@
       {
         "name": "查询[角色]",
         "desc": "查询游戏内面板数据",
-        "eg": "查询希儿",
+        "eg": "查询银狼LV.999",
         "need_ck": false,
         "need_sk": false,
         "need_admin": false
@@ -169,6 +201,22 @@
   "攻略帮助": {
     "desc": "提供 WIKI 查询",
     "data": [
+      {
+        "name": "角色图鉴",
+        "desc": "查看角色图鉴",
+        "eg": "角色图鉴 希儿",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "光锥攻略",
+        "desc": "查看光锥攻略",
+        "eg": "光锥攻略 于夜色中",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
       {
         "name": "角色攻略",
         "desc": "获取角色攻略",
@@ -203,21 +251,58 @@
       },
       {
         "name": "养成计算",
-        "desc": "查询武器图鉴",
+        "desc": "查看等级和行迹养成进度",
         "eg": "养成计算 希儿",
-        "need_ck": false,
+        "need_ck": true,
         "need_sk": false,
         "need_admin": false
       }
     ]
   },
   "私人服务": {
-    "desc": "一些仅供私聊调用的服务",
+    "desc": "仅供私聊使用",
     "data": [
       {
         "name": "导入抽卡链接",
-        "desc": "后跟抽卡记录连接以导入",
+        "desc": "后跟抽卡记录链接以导入",
         "eg": "导入抽卡链接",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      }
+    ]
+  },
+  "设置与资源": {
+    "desc": "个人订阅与本地资源",
+    "data": [
+      {
+        "name": "开启自动签到",
+        "desc": "可用关闭自动签到取消",
+        "eg": "开启自动签到",
+        "need_ck": true,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "开启体力推送",
+        "desc": "请先发送 sr开启推送",
+        "eg": "开启体力推送",
+        "need_ck": true,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "设置体力阈值",
+        "desc": "先开启体力推送",
+        "eg": "设置体力阈值200",
+        "need_ck": true,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "资源状态",
+        "desc": "检查本地版本和资源完整性",
+        "eg": "资源状态",
         "need_ck": false,
         "need_sk": false,
         "need_admin": false
@@ -227,6 +312,14 @@
   "管理员服务": {
     "desc": "一些仅供管理员调用的服务",
     "data": [
+      {
+        "name": "数据源",
+        "desc": "查看全局面板数据源设置",
+        "eg": "数据源",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": true
+      },
       {
         "name": "下载全部资源",
         "desc": "下载一些机器人必须的资源",
