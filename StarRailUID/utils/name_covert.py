@@ -8,9 +8,9 @@ from ..starrailuid_alias.alias_manager import resolve_char_id as _resolve_alias
 
 
 async def name_to_relic_set_id(name: str):
-    for set_name in SR_MAP_PATH.SetId2Name:
+    for set_id, set_name in SR_MAP_PATH.SetId2Name.items():
         if set_name == name:
-            return SR_MAP_PATH.SetId2Name[set_name]
+            return set_id
     return None
 
 
