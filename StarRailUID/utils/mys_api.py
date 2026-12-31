@@ -4,16 +4,15 @@ import time
 from typing import Any, Dict, Literal, Optional, Tuple, Union
 
 import aiohttp
-from gsuid_core.logger import logger
-from gsuid_core.utils.api.mys.api import ApiEndpoint
-from gsuid_core.utils.api.mys.tools import (
+from core_mihoyo.api import GsUser, _MysApi
+from core_mihoyo.mys.api import ApiEndpoint
+from core_mihoyo.mys.tools import (
     generate_os_ds,
     get_ds_token,
     get_web_ds_token,
     mys_version,
 )
-from gsuid_core.utils.api.mys_api import _MysApi
-from gsuid_core.utils.database.models import GsUser
+from gsuid_core.logger import logger
 import msgspec
 
 from ..sruid_utils.api.mys.api import (

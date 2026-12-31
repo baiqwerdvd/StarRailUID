@@ -2,9 +2,9 @@ from pathlib import Path
 from typing import Union
 
 import msgspec
+from core_mihoyo.api import get_error
 from gsuid_core.logger import logger
 from gsuid_core.models import Event
-from gsuid_core.utils.error_reply import get_error
 from gsuid_core.utils.image.convert import convert_img
 from gsuid_core.utils.image.image_tools import draw_pic_with_ring
 from PIL import Image, ImageDraw

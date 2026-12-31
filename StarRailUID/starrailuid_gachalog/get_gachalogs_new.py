@@ -4,10 +4,10 @@ import json
 from typing import TypedDict
 
 import aiofiles
+from core_mihoyo.api import GsUser
 from gsuid_core.bot import Bot
 from gsuid_core.logger import logger
 from gsuid_core.models import Event
-from gsuid_core.utils.database.models import GsUser
 
 from .storage import refresh_lock, write_json_atomic
 from ..utils.mys_api import mys_api
