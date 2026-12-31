@@ -30,6 +30,16 @@
 
 ## 丨依赖安装
 
+如果启动或重载时报 `No module named 'starrail_damage_cal'`，请先检查早柚核心的 `AutoInstallDep`、`AutoUpdateDep` 设置和安装日志。`sr下载全部资源` 只更新游戏资源，不能安装 Python 包。
+
+在运行核心的环境中执行以下命令，将 `<python>` 换成启动日志提示的解释器路径。Docker 部署请在核心容器内执行，并将依赖写入镜像构建配置，避免重建容器后丢失。
+
+```sh
+uv pip install --python "<python>" starrail-damage-cal
+```
+
+没有 uv 时，可用同一解释器执行 `-m pip install starrail-damage-cal`。版本要求见 `pyproject.toml`，安装后重启核心。
+
 当前统一基线为 `Python 3.11+`。仓库默认使用 `uv` 开发，同时补充提供 `uv.lock`、`pdm.lock`、`poetry.lock` 和 `requirements.txt` 供不同工具链使用。
 
 - `uv` 开发环境: `uv sync --group dev`
